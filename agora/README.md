@@ -213,7 +213,7 @@ my-module/
       "tools": ["send", "receive", "list_modules", "spawn", "status", "history", "terminate"],
       "builtinTools": true,
       "sessionMode": "persistent",
-      "limits": {"maxRuntimeMinutes": 60, "maxSpawnDepth": 1, "maxConcurrent": 4},
+      "limits": {"maxSpawnDepth": 1, "maxConcurrent": 4},
       "spawnableBy": ["external", "*"]
     }
   }
@@ -227,7 +227,7 @@ my-module/
 | `tools` | 渡す agora のツール（`[send]` など）。`true` はすべて（既定）、`false` はなし。場所もセッションのトークンに同じ制限をかける |
 | `builtinTools` | ハーネス組み込みのツール（シェル、ファイル操作、Web など）を使うか（既定 `true`）。権限はいつもフルで、確認待ちで止まらない。やらせたくないことは、ツールや MCP を渡さないことで防ぐ。`false` なら組み込みのツールを止め（Claude Code は拒否リスト、Codex は読み取り専用、権限要求は拒否）、agora のツールと MCP だけで動く |
 | `sessionMode` | `persistent`（既定。1つの会話を続ける）か `per_message`（メッセージごとに新しい会話。コンテナは同じ） |
-| `limits` | `maxRuntimeMinutes`、`maxSpawnDepth`（さらに何段下まで spawn できるか。0 なら不可。既定 10。親の残りと場所の `max_spawn_depth`（既定 10）も超えない）、`maxConcurrent`（同じモジュールの同時のセッション数。既定 20。場所全体の上限は `max_sessions`、既定 20） |
+| `limits` | `maxSpawnDepth`（さらに何段下まで spawn できるか。0 なら不可。既定 10。親の残りと場所の `max_spawn_depth`（既定 10）も超えない）、`maxConcurrent`（同じモジュールの同時に動いているセッション数。既定 20。場所全体の上限は `max_sessions`、既定 20。眠っているセッションは数えない）。時間の上限はない（下の「眠る」） |
 | `spawnableBy` | 起動を許す相手。`external`（操作者・外部セッション）、`*`（どのセッションでも）、モジュール名。既定は両方 |
 | `instructions` | 指示ファイル（名前空間ディレクトリからの相対パス。既定 `AGENTS.md`） |
 
@@ -272,7 +272,7 @@ pi は、agora のアダプタ `agora-pi`（`images/pi/agora-pi.mjs`）が pi �
 - 会話は、agora が渡すもの（指示・skill・MCP サーバー・モデル・組み込みツールの有無）だけから作ります。pi の設定ファイル、skill、指示ファイル、拡張は探しません。
 - MCP のツール（agora のツールとモジュールの MCP）は、pi のツールとして最初からモデルに見せます。
 - 仮想キーはアダプタのプロセスだけが持ち、pi のツール（bash など）や MCP サーバーには渡しません。
-- 会話の再開（`session/load`）には対応していないので、pi のセッションは `clone` できません。
+- 会話は `~/.agora/pi/sessions` に保存し、`session/load` で再開できます（眠ったセッションを起こすときと `clone`）。
 
 ## OpenCode で動かす
 
@@ -303,7 +303,7 @@ agora daemon --config agora.yaml
 
 - **ログインは場所が持つ**：`agora codex-login` は、ふだんの `~/.codex` とは別のディレクトリ（`codex_login_dir`、既定 `<state_dir>/codex-login`）にログインします。ChatGPT のリフレッシュトークンは1回しか使えず、2か所で更新するとログインが無効になるため、場所の外には出しません。
 - **セッションにはアクセス用の写しだけ**：`login: chatgpt` のセッションには、リフレッシュトークンを空にした `auth.json` を渡します。アクセストークンはログインからおよそ10日有効で、その間はセッションの中で更新は起きません。
-- **期限の確認**：アクセストークンの残りが、モジュールの `maxRuntimeMinutes` に30分を足した時間より短いと、セッションを起動せずに失敗させます。そうなったら `agora codex-login` でログインし直してください。
+- **期限の確認**：アクセストークンの残りが30分より短いと、セッションを起動せずに失敗させます。眠ったセッションを起こすときにはトークンを入れ替えないので、長く眠ったセッションは期限切れで失敗しえます。そうなったら `agora codex-login` でログインし直してください。
 - **記録に残さない**：`auth.json` は実行履歴に回収しません。トークンの値は履歴に書く前に伏せます。
 - **承認なしで send を使える**：agora のツールには MCP の注釈（`send` は破壊的でない・外部に出ない）を付けています。Codex は注釈のない MCP ツールには毎回承認を求めるためです。`builtinTools: false` のモジュールは Codex を読み取り専用（`INITIAL_AGENT_MODE=read-only`）で動かし、ウェブ検索も切ります。
 - 使用量はそのアカウントのプランの上限に数えられます。
@@ -343,6 +343,8 @@ http_headers = { Authorization = "Bearer <broker.key の中身>" }
 | `history` | 誰の実行履歴でも、読み取り専用の SQL で検索する。`sql` を省くと、使える表と SQL の方言を返す |
 
 **作業場所は残る**：セッションが終わると、プロセス（docker ならコンテナ）は消えるが、作業場所のファイル（`state_dir/bundles/<セッション>`）は残る（`keep_bundles`、既定 true）。終わったあとに、何を作り何を残したかを振り返るため。消すのは場所を運営する人の判断（ディスクが足りなくなったら古いものから消す）。
+
+**眠る**：agora はセッションを時間で終わらせない。`idle_stop_minutes`（場所の設定、既定 60）のあいだ何も届かず未読もないセッションは眠る（状態 `asleep`）：コンテナを止め、ファイルと会話は残す。メッセージが届くと agora が同じコンテナを起こし、会話の続き（ACP `session/load`）にそのメッセージを渡す。送る側は何もしなくてよい。眠っているセッションは `receive(from=)` では「もう送ってこない」扱いになり、場所の上限（`max_sessions`）にも数えない。会話の再開ができないハーネス（または一度も話していない会話）は、新しい会話で起きる（ファイルは残る）。`null` で眠らせない。
 
 **使いすぎの歯止め**：agora は費用で止めない（v0.23 で予算の仕組みを入れたが、止めると払った分が無駄になり、作業も失うので v0.25 で外した）。暴走の歯止めが要るなら、場所の LLM ゲートウェイ全体に上限を置く（LiteLLM の `litellm_settings` の `max_budget` と `budget_duration`）。
 

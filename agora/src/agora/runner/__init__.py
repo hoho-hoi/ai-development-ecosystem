@@ -43,6 +43,7 @@ class RunHandle:
 class Runner(abc.ABC):
     name: str = "runner"
     broker_url: str = ""
+    can_resume: bool = False  # a stopped body can be started again (resume)
 
     @abc.abstractmethod
     def runtime_paths(self, bundle: Path) -> tuple[str, str]:
@@ -76,6 +77,11 @@ class Runner(abc.ABC):
             except asyncio.TimeoutError:
                 proc.kill()
                 await proc.wait()
+
+    async def resume(self, handle: RunHandle, stderr_path: Path) -> RunHandle:
+        """Start a body stopped with stop() again, as it was left (files and
+        all); the agent process is new."""
+        raise NotImplementedError(f"the {self.name} runner cannot resume a stopped body")
 
     @abc.abstractmethod
     async def collect(self, handle: RunHandle, record_subdir: str, dest: Path) -> bool:

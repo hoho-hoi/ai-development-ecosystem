@@ -9,9 +9,10 @@
 //   AGORA_SKILLS_DIR         the module's skills
 //   AGORA_BUILTIN_TOOLS      "1" to give pi's built-in tools, "0" for none
 //   AGORA_LLM_URL / AGORA_LLM_KEY  the gateway and the session's key (optional)
+//   AGORA_PI_SESSIONS_DIR    where conversations are saved, so that session/load
+//                            can resume one after the process was stopped (optional)
 // MCP servers (agora's bridge and the module's) come in ACP session/new.
 
-import { randomUUID } from "node:crypto";
 import { readFileSync, mkdtempSync } from "node:fs";
 import http from "node:http";
 import https from "node:https";
@@ -29,7 +30,7 @@ import {
 } from "@earendil-works/pi-coding-agent";
 import { createMcpToolName, McpClient, StdioTransport, StreamableHttpTransport, toLlmContent } from "@earendil-works/pi-mcp";
 
-const VERSION = "0.2.0";
+const VERSION = "0.3.0";
 // agora tools can wait up to 600 s (receive, spawn): allow that and some.
 const TOOL_TIMEOUT_MS = 20 * 60 * 1000;
 const MODEL_CONFIG_ID = "model";
@@ -46,6 +47,7 @@ const skillsDir = env.AGORA_SKILLS_DIR;
 const builtinTools = env.AGORA_BUILTIN_TOOLS !== "0";
 const llmUrl = env.AGORA_LLM_URL;
 const llmKey = env.AGORA_LLM_KEY;
+const sessionsDir = env.AGORA_PI_SESSIONS_DIR;
 // The key stays in this process: pi's tools (bash) and MCP servers never see it.
 delete env.AGORA_LLM_KEY;
 
@@ -181,27 +183,42 @@ function configOptions() {
 	];
 }
 
-async function newSession(params) {
+async function openSession(cwd, sessionManager, mcpServers) {
 	if (!model) throw new RpcError(-32000, `pi does not know the model ${provider}/${modelId}`);
-	const cwd = params.cwd ?? process.cwd();
 	const { session } = await createAgentSession({
 		cwd,
 		agentDir: stateDir,
 		model,
 		modelRuntime,
 		resourceLoader,
-		customTools: await mcpTools(params.mcpServers ?? []),
+		customTools: await mcpTools(mcpServers ?? []),
 		...(builtinTools ? {} : { noTools: "builtin" }),
-		sessionManager: SessionManager.inMemory(cwd),
+		sessionManager,
 		settingsManager: SettingsManager.inMemory({ cacheWarming: "off" }),
 	});
-	const sessionId = randomUUID();
+	const sessionId = sessionManager.getSessionId();
 	sessions.set(sessionId, session);
 	session.subscribe((event) => {
 		const update = toAcpUpdate(event);
 		if (update) notify("session/update", { sessionId, update });
 	});
+	return sessionId;
+}
+
+async function newSession(params) {
+	const cwd = params.cwd ?? process.cwd();
+	// Saved under sessionsDir when given, so the conversation outlives this process.
+	const manager = sessionsDir ? SessionManager.create(cwd, sessionsDir) : SessionManager.inMemory(cwd);
+	const sessionId = await openSession(cwd, manager, params.mcpServers);
 	return { sessionId, configOptions: configOptions() };
+}
+
+async function loadSession(params) {
+	const cwd = params.cwd ?? process.cwd();
+	const file = sessionsDir ? SessionManager.findById(cwd, params.sessionId, sessionsDir) : undefined;
+	if (!file) throw new RpcError(-32002, `no saved conversation ${params.sessionId}`);
+	await openSession(cwd, SessionManager.open(file, sessionsDir, cwd), params.mcpServers);
+	return { configOptions: configOptions() };
 }
 
 function toAcpUpdate(event) {
@@ -241,11 +258,12 @@ function getSession(params) {
 const handlers = {
 	initialize: async () => ({
 		protocolVersion: 1,
-		agentCapabilities: { loadSession: false, sessionCapabilities: { close: {} }, mcpCapabilities: { http: true, sse: false } },
+		agentCapabilities: { loadSession: Boolean(sessionsDir), sessionCapabilities: { close: {} }, mcpCapabilities: { http: true, sse: false } },
 		agentInfo: { name: "agora-pi", version: VERSION },
 		authMethods: [],
 	}),
 	"session/new": newSession,
+	"session/load": loadSession,
 	"session/set_config_option": async (params) => {
 		getSession(params);
 		if (params.configId !== MODEL_CONFIG_ID || params.value !== `${provider}/${modelId}`) {

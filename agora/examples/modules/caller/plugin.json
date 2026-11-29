@@ -22,7 +22,6 @@
       "builtinTools": false,
       "sessionMode": "per_message",
       "limits": {
-        "maxRuntimeMinutes": 20,
         "maxSpawnDepth": 1,
         "maxConcurrent": 2
       },

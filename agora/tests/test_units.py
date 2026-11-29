@@ -511,10 +511,10 @@ class CodexLoginTests(unittest.TestCase):
         with tempfile.TemporaryDirectory() as t:
             t = Path(t)
             make_codex_login(t / "soon", expires_in=3600)
-            login = load_chatgpt_login(t / "soon")
-            login.check_fresh(10 * 60)  # 10 min run + 30 min margin < 1 h
+            load_chatgpt_login(t / "soon").check_fresh()  # 1 h left > 30 min margin
+            make_codex_login(t / "sooner", expires_in=20 * 60)
             with self.assertRaisesRegex(LoginError, "agora codex-login"):
-                login.check_fresh(45 * 60)
+                load_chatgpt_login(t / "sooner").check_fresh()
             with self.assertRaisesRegex(LoginError, "no Codex login"):
                 load_chatgpt_login(t / "missing")
             (t / "apikey").mkdir()

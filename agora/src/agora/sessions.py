@@ -7,6 +7,10 @@ center.
 
 States of a managed person:
     preparing → starting → idle ⇄ busy → terminated
+                    │       ↕            
+                    │     asleep  (idle_stop_minutes without mail: the body
+                    │              stops; a message starts it again and the
+                    │              conversation goes on)
                     └──────────┴────────→ failed
 External people (MCP clients that joined with the broker key) are "active" until they
 unregister or are terminated. The operator (the place key holder, e.g. the
@@ -79,7 +83,7 @@ from .workspace import prepare_workspace
 
 log = logging.getLogger(__name__)
 
-LIVE = {"preparing", "starting", "idle", "busy", "active"}
+LIVE = {"preparing", "starting", "idle", "busy", "asleep", "active"}
 # Seconds to wait before handing a message to another place again.
 REMOTE_RETRY_DELAYS = (0.5, 2.0)
 SESSION_ID_RE = re.compile(r"^(s-[0-9a-f]{16}|operator)$")
@@ -136,6 +140,7 @@ class Session:
     tasks: list[asyncio.Task[Any]] = field(default_factory=list)
     ready: asyncio.Event = field(default_factory=asyncio.Event)
     finalized: asyncio.Event = field(default_factory=asyncio.Event)
+    body_lock: asyncio.Lock = field(default_factory=asyncio.Lock)  # sleep and wake one at a time
     last_text: str | None = None  # what the agent wrote in its last turn (delivered to no one)
     turns: int = 0
     cost_usd: float | None = None  # from the LLM gateway (refresh_cost)
@@ -307,7 +312,7 @@ class SessionManager:
         person that is idle with nothing unread to start a turn."""
         if not s.live:
             return True
-        return s.kind == "managed" and s.state == "idle" and not self.store.unread(s.id, limit=1)
+        return s.kind == "managed" and s.state in ("idle", "asleep") and not self.store.unread(s.id, limit=1)
 
     def by_token(self, token: str) -> Session:
         sid = self._by_token.get(token_hash(token))
@@ -415,12 +420,13 @@ class SessionManager:
             raise Forbidden(f"{caller.name} has no spawn depth left (depth {caller.depth})")
 
     def _check_capacity(self, spec: Spec) -> None:
-        live = [s for s in self.sessions.values() if s.kind == "managed" and s.live]
+        # asleep sessions have no running body and do not count
+        live = [s for s in self.sessions.values() if s.kind == "managed" and s.live and s.state != "asleep"]
         if len(live) >= self.cfg.max_sessions:
-            raise Forbidden(f"place limit reached: {self.cfg.max_sessions} live managed sessions")
+            raise Forbidden(f"place limit reached: {self.cfg.max_sessions} running managed sessions")
         same = [s for s in live if s.spec and s.spec.id == spec.id]
         if len(same) >= spec.limits.max_concurrent:
-            raise Forbidden(f"spec {spec.id!r} limit reached: {spec.limits.max_concurrent} live sessions")
+            raise Forbidden(f"spec {spec.id!r} limit reached: {spec.limits.max_concurrent} running sessions")
 
     async def _born(self, caller: Session, spec: Spec, name: str | None, meta: dict[str, Any]) -> Session:
         async with self._lock:
@@ -624,7 +630,7 @@ class SessionManager:
                 shutil.rmtree(seed, ignore_errors=True)
             if spec.runtime.login == "chatgpt":
                 login = load_chatgpt_login(self.cfg.codex_login_path)
-                login.check_fresh(spec.limits.max_runtime_minutes * 60)
+                login.check_fresh()
                 for name, value in login.secrets.items():
                     self.store.add_secret(name, value)
                 write_access_only(login, bundle / "agora" / "codex")
@@ -653,54 +659,11 @@ class SessionManager:
             s.handle = await self.runner.start(s.id, spec, bundle, env, stderr_path, secrets=extra_secrets)
             self.store.record("session.process", session_id=s.id, **s.handle.info)
             s.tasks.append(asyncio.create_task(self._watch_process(s)))
-
-            def on_permission(params: dict[str, Any], outcome: dict[str, Any]) -> None:
-                self.store.record("acp.permission", session_id=s.id, request=params, outcome=outcome)
-
-            s.acp = AcpClient(
-                s.handle.reader,
-                s.handle.writer,
-                permissions=spec.runtime.permissions,
-                on_permission=on_permission,
-            )
-            await s.acp.initialize()
-            mcp_servers: list[dict[str, Any]] = []
-            if spec.runtime.broker_tools:
-                caps = (s.acp.agent_info.get("agentCapabilities") or {}).get("mcpCapabilities") or {}
-                if not caps.get("http"):
-                    raise BrokerError("this harness cannot reach agora: its ACP adapter takes no HTTP MCP servers")
-                # agora's tools: this place's MCP endpoint, with the session's token.
-                # Which tools the session gets is decided by the place, from the token.
-                mcp_servers.append(
-                    {
-                        "type": "http",
-                        "name": BRIDGE_SERVER,
-                        "url": f"{s.handle.broker_url}/mcp",
-                        "headers": [{"name": "Authorization", "value": f"Bearer {s.token}"}],
-                    }
-                )
-            names = [m["name"] for m in mcp_servers]
-            clash = sorted({m["name"] for m in module_mcp} & set(names))
-            if clash:
-                raise BrokerError(f"the module's MCP servers clash with agora's: {', '.join(clash)}")
-            mcp_servers += module_mcp
-            s.mcp_servers = mcp_servers
-            if load:
-                if not (s.acp.agent_info.get("agentCapabilities") or {}).get("loadSession"):
-                    raise BrokerError("this harness cannot resume a conversation (no ACP loadSession); clone needs it")
-                await s.acp.load_session(load, s.handle.workspace_path, mcp_servers, meta=session_meta(spec))
-                s.acp_session_id = load
-            else:
-                s.acp_session_id, choice = await s.acp.new_session(
-                    s.handle.workspace_path, mcp_servers, model=harness_model_id(spec), meta=session_meta(spec)
-                )
-                if choice:
-                    self.store.record("session.model", session_id=s.id, **choice)
+            await self._connect(s, module_mcp, load)
             if s.state != "starting":
                 return
             self._set_state(s, "idle", acp_session_id=s.acp_session_id)
             s.tasks.append(asyncio.create_task(self._worker(s)))
-            s.tasks.append(asyncio.create_task(self._deadline(s, spec.limits.max_runtime_minutes * 60)))
         except (LoginError, BrokerError) as e:  # a condition to fix, not a bug
             log.warning("launch of %s refused: %s", s.id, e)
             stage = "login" if isinstance(e, LoginError) else "launch"
@@ -710,6 +673,60 @@ class SessionManager:
             log.exception("launch of %s failed", s.id)
             self.store.record("session.error", session_id=s.id, stage="launch", error=repr(e))
             await self._finalize(s, "failed", f"launch failed: {e}")
+
+    def _acp(self, s: Session) -> AcpClient:
+        assert s.handle is not None and s.spec is not None
+
+        def on_permission(params: dict[str, Any], outcome: dict[str, Any]) -> None:
+            self.store.record("acp.permission", session_id=s.id, request=params, outcome=outcome)
+
+        return AcpClient(s.handle.reader, s.handle.writer, permissions=s.spec.runtime.permissions,
+                         on_permission=on_permission)
+
+    async def _connect(self, s: Session, module_mcp: list[dict[str, Any]], load: str | None) -> None:
+        """ACP over the body's stdio: agora's tools and the module's MCP
+        servers, then a new conversation (or `load`, resumed)."""
+        assert s.handle is not None and s.spec is not None
+        spec = s.spec
+        s.acp = self._acp(s)
+        await s.acp.initialize()
+        mcp_servers: list[dict[str, Any]] = []
+        if spec.runtime.broker_tools:
+            caps = (s.acp.agent_info.get("agentCapabilities") or {}).get("mcpCapabilities") or {}
+            if not caps.get("http"):
+                raise BrokerError("this harness cannot reach agora: its ACP adapter takes no HTTP MCP servers")
+            # agora's tools: this place's MCP endpoint, with the session's token.
+            # Which tools the session gets is decided by the place, from the token.
+            mcp_servers.append(
+                {
+                    "type": "http",
+                    "name": BRIDGE_SERVER,
+                    "url": f"{s.handle.broker_url}/mcp",
+                    "headers": [{"name": "Authorization", "value": f"Bearer {s.token}"}],
+                }
+            )
+        names = [m["name"] for m in mcp_servers]
+        clash = sorted({m["name"] for m in module_mcp} & set(names))
+        if clash:
+            raise BrokerError(f"the module's MCP servers clash with agora's: {', '.join(clash)}")
+        mcp_servers += module_mcp
+        s.mcp_servers = mcp_servers
+        await self._open_conversation(s, load)
+
+    async def _open_conversation(self, s: Session, load: str | None) -> None:
+        assert s.acp is not None and s.handle is not None and s.spec is not None
+        spec = s.spec
+        if load:
+            if not (s.acp.agent_info.get("agentCapabilities") or {}).get("loadSession"):
+                raise BrokerError("this harness cannot resume a conversation (no ACP loadSession)")
+            await s.acp.load_session(load, s.handle.workspace_path, s.mcp_servers, meta=session_meta(spec))
+            s.acp_session_id = load
+        else:
+            s.acp_session_id, choice = await s.acp.new_session(
+                s.handle.workspace_path, s.mcp_servers, model=harness_model_id(spec), meta=session_meta(spec)
+            )
+            if choice:
+                self.store.record("session.model", session_id=s.id, **choice)
 
     async def _fresh_conversation(self, s: Session) -> None:
         """per_message mode: close the previous ACP session when the agent
@@ -730,24 +747,82 @@ class SessionManager:
 
     async def _watch_process(self, s: Session) -> None:
         assert s.handle is not None
-        code = await s.handle.process.wait()
-        if s.live:
+        proc = s.handle.process
+        code = await proc.wait()
+        if s.live and s.state != "asleep" and s.handle is not None and s.handle.process is proc:
             await self._finalize(s, "failed", f"agent process exited with code {code}")
-
-    async def _deadline(self, s: Session, seconds: float) -> None:
-        await asyncio.sleep(seconds)
-        if s.live:
-            self.store.record("session.limit", session_id=s.id, limit="maxRuntimeMinutes", seconds=seconds)
-            await self._finalize(s, "terminated", "maxRuntimeMinutes reached")
 
     async def _worker(self, s: Session) -> None:
         """Turn loop: ending a turn is an unbounded receive of the oldest
-        unread message, which becomes the next prompt."""
+        unread message, which becomes the next prompt. Idle for
+        idle_stop_minutes with nothing unread, the person goes to sleep."""
+        idle = self.cfg.idle_stop_minutes
+        wait = idle * 60 if idle and self.runner.can_resume else None
         while s.live:
-            got = await self._wait_mail(s, lambda: self._take(s, limit=1, via="turn"), None)
-            if got and s.live:
-                if not await self._turn(s, got[0]):
+            got = await self._wait_mail(s, lambda: self._take(s, limit=1, via="turn"), wait)
+            if not s.live:
+                return
+            if not got:
+                if s.state == "idle" and await self._sleep(s):
                     return
+                continue
+            if not await self._turn(s, got[0]):
+                return
+
+    async def _sleep(self, s: Session) -> bool:
+        """Stop the body of an idle person; its files and its conversation
+        stay. False if a message came first."""
+        assert s.handle is not None
+        async with s.body_lock:
+            if s.state != "idle" or self.store.unread(s.id, limit=1):
+                return False
+            self._set_state(s, "asleep")
+            self.store.record("session.sleep", session_id=s.id, idle_minutes=self.cfg.idle_stop_minutes)
+            current = asyncio.current_task()
+            for t in s.tasks:
+                if t is not current:
+                    t.cancel()
+            s.tasks = [t for t in s.tasks if t is current]
+            try:
+                await self.refresh_cost(s)
+                if s.acp:
+                    await s.acp.close()
+                    s.acp = None
+                await self.runner.stop(s.handle)
+            except Exception as e:
+                log.exception("putting %s to sleep failed", s.id)
+                self.store.record("session.error", session_id=s.id, stage="sleep", error=repr(e))
+        return True
+
+    async def _wake(self, s: Session) -> None:
+        """Start the body of an asleep person again and go on with its
+        conversation (when the harness can resume one; else a new one)."""
+        assert s.spec is not None
+        async with s.body_lock:
+            if s.state != "asleep" or s.handle is None:
+                return
+            self._set_state(s, "starting")
+            self.store.record("session.wake", session_id=s.id)
+            stderr_path = self.cfg.history_dir / "sessions" / s.id / "agent.stderr.log"
+            try:
+                s.handle = await self.runner.resume(s.handle, stderr_path)
+                s.tasks.append(asyncio.create_task(self._watch_process(s)))
+                s.acp = self._acp(s)
+                await s.acp.initialize()
+                load = s.acp_session_id if s.spec.runtime.session_mode == "persistent" else None
+                try:
+                    await self._open_conversation(s, load)
+                except (BrokerError, RpcError) as e:  # e.g. nothing was said yet, so nothing was saved
+                    self.store.record("session.error", session_id=s.id, stage="resume", error=str(e))
+                    await self._open_conversation(s, None)
+                if s.state != "starting":
+                    return
+                self._set_state(s, "idle", acp_session_id=s.acp_session_id)
+                s.tasks.append(asyncio.create_task(self._worker(s)))
+            except Exception as e:
+                log.exception("waking %s failed", s.id)
+                self.store.record("session.error", session_id=s.id, stage="wake", error=repr(e))
+                asyncio.create_task(self._finalize(s, "failed", f"wake failed: {e}"))
 
     async def _turn(self, s: Session, msg: dict[str, Any]) -> bool:
         assert s.acp is not None and s.acp_session_id is not None and s.spec is not None
@@ -886,6 +961,8 @@ class SessionManager:
             }
         )
         target.mail.set()
+        if target.state == "asleep":
+            target.tasks.append(asyncio.create_task(self._wake(target)))
         return {
             "message_id": env["id"],
             "thread_id": env["thread_id"],
@@ -1158,6 +1235,8 @@ class SessionManager:
         target = self.resolve(to)
         if target.kind != "managed" or target.handle is None:
             raise BrokerError(f"{target.name} has no body to give a secret to")
+        if target.state == "asleep":
+            await self._wake(target)
         data = await self.runner.read_file(caller.handle, path)
         if not data or len(data) > 64 * 1024:
             raise BrokerError("the file must be non-empty and at most 64 KiB")

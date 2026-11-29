@@ -126,6 +126,7 @@ def pack_bundle(bundle: Path, dest: Path) -> None:
 
 class DockerRunner(Runner):
     name = "docker"
+    can_resume = True
 
     def __init__(
         self,
@@ -247,18 +248,7 @@ class DockerRunner(Runner):
         await _run(*args, env={**os.environ, **secret_values})
         try:
             await _run(self.docker, "cp", str(tar_path), f"{name}:{CONTAINER_BUNDLE}")
-            stderr = open(stderr_path, "ab")
-            try:
-                proc = await asyncio.create_subprocess_exec(
-                    self.docker, "start", "--attach", "--interactive", name,
-                    stdin=asyncio.subprocess.PIPE,
-                    stdout=asyncio.subprocess.PIPE,
-                    stderr=stderr,
-                    limit=STREAM_LIMIT,
-                    env=os.environ.copy(),
-                )
-            finally:
-                stderr.close()
+            proc = await self._attach(name, stderr_path)
         except BaseException:  # including cancellation: never leave the container behind
             await asyncio.shield(_run(self.docker, "rm", "-f", name, check=False))
             raise
@@ -272,6 +262,28 @@ class DockerRunner(Runner):
             info={"runner": self.name, "container": name, "image": image,
                   "harness": f"{spec.runtime.harness}@{spec.runtime.version}", "bundle": str(bundle)},
         )
+
+    async def _attach(self, name: str, stderr_path: Path) -> asyncio.subprocess.Process:
+        """Start the container with its stdio attached: the ACP connection."""
+        stderr = open(stderr_path, "ab")
+        try:
+            return await asyncio.create_subprocess_exec(
+                self.docker, "start", "--attach", "--interactive", name,
+                stdin=asyncio.subprocess.PIPE,
+                stdout=asyncio.subprocess.PIPE,
+                stderr=stderr,
+                limit=STREAM_LIMIT,
+                env=os.environ.copy(),
+            )
+        finally:
+            stderr.close()
+
+    async def resume(self, handle: RunHandle, stderr_path: Path) -> RunHandle:
+        # A stopped container keeps its files; the entrypoint unpacks the
+        # bundle only on the first start.
+        proc = await self._attach(handle.info["container"], stderr_path)
+        return RunHandle(process=proc, workspace_path=handle.workspace_path, agora_path=handle.agora_path,
+                         broker_url=handle.broker_url, info=handle.info)
 
     async def stop(self, handle: RunHandle, timeout: float = 10) -> None:
         name = handle.info["container"]

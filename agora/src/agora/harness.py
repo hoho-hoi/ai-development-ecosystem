@@ -146,6 +146,7 @@ def prepare_harness_config(
             {
                 "AGORA_PI_MODEL": harness_model_id(spec),
                 "AGORA_SKILLS_DIR": f"{root}/skills",
+                "AGORA_PI_SESSIONS_DIR": f"{root}/sessions",  # kept with the body, for resuming
                 "AGORA_BUILTIN_TOOLS": "1" if rt.builtin_tools else "0",
                 "PI_OFFLINE": "1",
                 "PI_SKIP_VERSION_CHECK": "1",

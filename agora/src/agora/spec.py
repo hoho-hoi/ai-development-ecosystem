@@ -152,7 +152,6 @@ class Runtime:
 
 @dataclass
 class Limits:
-    max_runtime_minutes: int
     max_spawn_depth: int
     max_concurrent: int
     memory: str | None = None
@@ -288,7 +287,7 @@ def resolve(
         module=mod,
         source=source,
         runtime=runtime,
-        limits=Limits(lim.max_runtime_minutes, lim.max_spawn_depth, lim.max_concurrent),
+        limits=Limits(lim.max_spawn_depth, lim.max_concurrent),
         spawnable_by=list(ext.spawnable_by),
         network=network or Network(),
         workspace=workspace or Workspace(),

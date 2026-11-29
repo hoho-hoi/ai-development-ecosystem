@@ -113,6 +113,10 @@ class BrokerConfig(BaseModel):
     max_sessions: int = 20
     max_spawn_depth: int = 10
     keep_bundles: bool = True  # an ended session's files stay, for looking back
+    # A session idle this long with nothing unread is put to sleep: its body
+    # (container) stops, and starts again with the same conversation when a
+    # message comes. None: never. Sessions are never ended for running long.
+    idle_stop_minutes: float | None = 60
     # The broker's own Codex login (a CODEX_HOME holding auth.json), used by
     # runtimes with login: chatgpt. Default: <state_dir>/codex-login.
     codex_login_dir: Path | None = None

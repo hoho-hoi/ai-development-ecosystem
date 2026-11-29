@@ -68,7 +68,7 @@ NS = "io.github.hoho-hoi.agora"
 
 
 TEST_RUNTIME = {"harness": "claude-code", "version": "test", "model": "test-model-1"}
-TEST_LIMITS = {"maxRuntimeMinutes": 5, "maxSpawnDepth": 1, "maxConcurrent": 3}
+TEST_LIMITS = {"maxSpawnDepth": 1, "maxConcurrent": 3}
 
 
 def plugin_json(name: str, description: str = "", **extra) -> str:

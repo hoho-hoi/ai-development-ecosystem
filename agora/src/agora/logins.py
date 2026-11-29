@@ -22,7 +22,7 @@ from pathlib import Path
 from typing import Any
 
 AUTH_FILE = "auth.json"
-# Margin on top of a module's maxRuntimeMinutes when checking token expiry.
+# How long the login must still last when a session starts.
 EXPIRY_MARGIN_SECONDS = 30 * 60
 
 
@@ -67,14 +67,14 @@ class ChatGptLogin:
         data["tokens"]["refresh_token"] = ""
         return data
 
-    def check_fresh(self, seconds_needed: float, now: datetime | None = None) -> None:
+    def check_fresh(self, now: datetime | None = None) -> None:
         now = now or datetime.now(timezone.utc)
         left = (self.expires_at - now).total_seconds()
-        if left < seconds_needed + EXPIRY_MARGIN_SECONDS:
+        if left < EXPIRY_MARGIN_SECONDS:
             hours = max(left, 0) / 3600
             raise LoginError(
                 f"the broker's ChatGPT login expires at {self.expires_at.isoformat()} ({hours:.1f} h left), "
-                f"before this session's maxRuntime ({seconds_needed / 60:.0f} min) would end. "
+                f"less than {EXPIRY_MARGIN_SECONDS // 60} min from now. "
                 "Log in again with `agora codex-login`."
             )
 

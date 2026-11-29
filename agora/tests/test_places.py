@@ -294,6 +294,32 @@ class Clones(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(len(res["messages"]), 1, res)
         return res["messages"][0]["body"]
 
+    async def test_an_idle_session_sleeps_and_a_message_wakes_it_with_its_memory(self):
+        self.b.cfg.idle_stop_minutes = 0.02  # 1.2 s
+        st = await self.b.tool("spawn", module="echo", name="sleeper")
+        await self.ask(st["id"], "REMEMBER apple")
+        await self.ask(st["id"], "WRITE note.txt before sleep")
+        for _ in range(100):
+            if (await self.b.tool("status", session=st["id"]))["state"] == "asleep":
+                break
+            await asyncio.sleep(0.1)
+        asleep = await self.b.tool("status", session=st["id"])
+        self.assertEqual(asleep["state"], "asleep", asleep)
+        # asleep, it is quiet: a receive from it returns at once
+        r = await self.b.tool("receive", **{"from": st["id"], "wait": 5})
+        self.assertTrue(r["from_quiet"], r)
+
+        # a message wakes it: the same person, conversation and files
+        memory = json.loads(await self.ask(st["id"], "MEMORY"))
+        self.assertEqual(memory["memory"], ["apple"])
+        self.assertEqual(memory["loaded"], [st["acp_session_id"]])
+        self.assertEqual(json.loads(await self.ask(st["id"], "READ note.txt")), "before sleep")
+        kinds = [e["kind"] for e in self.b.events(session=st["id"], kinds=["session.sleep", "session.wake"])]
+        self.assertEqual(kinds[:2], ["session.sleep", "session.wake"])
+        self.assertIn((await self.b.tool("status", session=st["id"]))["state"], ("idle", "busy", "asleep"))
+        done = await self.b.tool("terminate", session=st["id"], reason="test over")
+        self.assertEqual(done["state"], "terminated")
+
     async def test_clone_keeps_memories_and_workspace_then_diverges(self):
         src = await self.b.tool("spawn", module="echo", name="thinker")
         await self.ask(src["id"], "REMEMBER apple")

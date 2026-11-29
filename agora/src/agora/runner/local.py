@@ -23,10 +23,12 @@ PASSTHROUGH = ("PATH", "LANG", "LC_ALL", "TERM", "TZ", "SSL_CERT_FILE", "HTTPS_P
 
 class LocalRunner(Runner):
     name = "local"
+    can_resume = True
 
     def __init__(self, broker_url: str, keep_bundles: bool = False):
         self.broker_url = broker_url
         self.keep_bundles = keep_bundles
+        self._launches: dict[str, tuple[list[str], dict[str, str]]] = {}  # bundle -> (argv, env), for resume
 
     def runtime_paths(self, bundle: Path) -> tuple[str, str]:
         return str(bundle / "workspace"), str(bundle / "home" / ".agora")
@@ -48,20 +50,8 @@ class LocalRunner(Runner):
         child_env.update(spec.runtime.secret_values())
         child_env.update(secrets or {})
         child_env.update(env)
-        stderr = open(stderr_path, "ab")
-        try:
-            proc = await asyncio.create_subprocess_exec(
-                *spec.runtime.adapter,
-                cwd=workspace,
-                env=child_env,
-                stdin=asyncio.subprocess.PIPE,
-                stdout=asyncio.subprocess.PIPE,
-                stderr=stderr,
-                limit=STREAM_LIMIT,
-                start_new_session=True,
-            )
-        finally:
-            stderr.close()
+        self._launches[str(bundle)] = (list(spec.runtime.adapter), child_env)
+        proc = await self._exec_adapter(list(spec.runtime.adapter), workspace, child_env, stderr_path)
         return RunHandle(
             process=proc,
             workspace_path=workspace,
@@ -70,6 +60,23 @@ class LocalRunner(Runner):
             info={"runner": self.name, "pid": proc.pid, "bundle": str(bundle),
                   "harness": f"{spec.runtime.harness}@{spec.runtime.version} (local: {' '.join(spec.runtime.adapter)})"},
         )
+
+    @staticmethod
+    async def _exec_adapter(argv: list[str], cwd: str, env: dict[str, str], stderr_path: Path) -> asyncio.subprocess.Process:
+        stderr = open(stderr_path, "ab")
+        try:
+            return await asyncio.create_subprocess_exec(
+                *argv, cwd=cwd, env=env, stdin=asyncio.subprocess.PIPE, stdout=asyncio.subprocess.PIPE,
+                stderr=stderr, limit=STREAM_LIMIT, start_new_session=True,
+            )
+        finally:
+            stderr.close()
+
+    async def resume(self, handle: RunHandle, stderr_path: Path) -> RunHandle:
+        argv, env = self._launches[handle.info["bundle"]]
+        proc = await self._exec_adapter(argv, handle.workspace_path, env, stderr_path)
+        return RunHandle(process=proc, workspace_path=handle.workspace_path, agora_path=handle.agora_path,
+                         broker_url=handle.broker_url, info={**handle.info, "pid": proc.pid})
 
     async def collect(self, handle: RunHandle, record_subdir: str, dest: Path) -> bool:
         src = Path(handle.agora_path) / record_subdir
