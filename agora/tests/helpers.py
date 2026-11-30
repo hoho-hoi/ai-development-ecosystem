@@ -68,7 +68,7 @@ NS = "io.github.hoho-hoi.agora"
 
 
 TEST_RUNTIME = {"harness": "claude-code", "version": "test", "model": "test-model-1"}
-TEST_LIMITS = {"maxSpawnDepth": 1, "maxConcurrent": 3}
+TEST_LIMITS = {"maxConcurrent": 3}
 
 
 def plugin_json(name: str, description: str = "", **extra) -> str:
@@ -215,7 +215,6 @@ class RunningBroker:
             allow_local_runner=not docker_image,
             docker={"network": "agora-test-net"},
             max_sessions=6,
-            max_spawn_depth=2,
             codex_login_dir=tmp / "codex-login",
             llm_gateway=llm_gateway,
         )

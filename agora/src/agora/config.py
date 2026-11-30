@@ -111,7 +111,8 @@ class BrokerConfig(BaseModel):
     docker: DockerSettings = Field(default_factory=DockerSettings)
     # Global caps.
     max_sessions: int = 20
-    max_spawn_depth: int = 10
+    # Spawning has no depth limit (v0.28). An old `max_spawn_depth` is read and ignored.
+    max_spawn_depth: int | None = Field(default=None, exclude=True)
     keep_bundles: bool = True  # an ended session's files stay, for looking back
     # A session idle this long with nothing unread is put to sleep: its body
     # (container) stops, and starts again with the same conversation when a

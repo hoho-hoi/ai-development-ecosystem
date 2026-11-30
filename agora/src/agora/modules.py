@@ -86,8 +86,15 @@ class RuntimeOption(_Closed):
 
 
 class ModuleLimits(_Closed):
-    max_spawn_depth: int = Field(default=10, alias="maxSpawnDepth", ge=0)
     max_concurrent: int = Field(default=20, alias="maxConcurrent", ge=1)
+
+    @model_validator(mode="before")
+    @classmethod
+    def _no_depth(cls, data: Any) -> Any:
+        # Spawning has no depth limit (v0.28). Modules that still write it are read as before.
+        if isinstance(data, dict):
+            data = {k: v for k, v in data.items() if k not in ("maxSpawnDepth", "max_spawn_depth")}
+        return data
 
 
 class AgoraExtension(_Closed):

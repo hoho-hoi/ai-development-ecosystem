@@ -123,7 +123,6 @@ class Session:
     harness: str | None
     state: str
     depth: int
-    spawn_budget: int
     token: str
     created_at: str
     parent_id: str | None = None  # address of whoever made it
@@ -237,7 +236,6 @@ class SessionManager:
                 harness=None,
                 state="active",
                 depth=0,
-                spawn_budget=cfg.max_spawn_depth,
                 token=secrets.token_urlsafe(24),  # never used; the place key authenticates the operator
                 created_at=now(),
                 key=federation.key,
@@ -362,7 +360,6 @@ class SessionManager:
             "role": self.role(caller),
             "operator": caller.kind == "operator",
             "depth": caller.depth,
-            "budget": caller.spawn_budget,
         }
 
     def remote_caller(self, info: dict[str, Any], place: str) -> Session:
@@ -377,7 +374,6 @@ class SessionManager:
             harness=None,
             state="active",
             depth=int(info.get("depth") or 0),
-            spawn_budget=int(info.get("budget") or 0),
             token="",
             created_at=now(),
             meta={"role": info.get("role"), "place": place},
@@ -402,7 +398,6 @@ class SessionManager:
                 harness=harness,
                 state="active",
                 depth=0,
-                spawn_budget=self.cfg.max_spawn_depth,
                 meta={"cwd": cwd, "channel": channel},
             )
         )
@@ -417,8 +412,6 @@ class SessionManager:
         who = self.role(caller)
         if "*" not in allowed and who not in allowed:
             raise Forbidden(f"{caller.name} ({who}) may not spawn spec {spec.id!r}; spawnableBy={allowed}")
-        if caller.spawn_budget < 1:
-            raise Forbidden(f"{caller.name} has no spawn depth left (depth {caller.depth})")
 
     def _check_capacity(self, spec: Spec) -> None:
         # asleep sessions have no running body and do not count
@@ -440,7 +433,6 @@ class SessionManager:
                     harness=spec.runtime.harness,
                     state="preparing",
                     depth=caller.depth + 1,
-                    spawn_budget=min(caller.spawn_budget - 1, spec.limits.max_spawn_depth),
                     parent_id=self.address(caller),
                     spec=spec,
                     meta=meta,

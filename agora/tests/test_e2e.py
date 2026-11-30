@@ -535,15 +535,12 @@ class PolicyTests(BrokerCase):
         self.assertEqual(st["state"], "idle")
         code, body = await self.b.call("spawn", {"module": "locked"}, ext["token"])
         self.assertEqual(code, 403, body)
-        # a managed echo session (depth 1, budget 1) may spawn echo once more,
-        # but that child (budget 0) may not spawn again
-        child_token = self.b.broker.manager.sessions[st["id"]].token
-        grand = await self.b.tool("spawn", child_token, module="echo", wait=True)
-        self.assertEqual(grand["depth"], 2)
-        grand_token = self.b.broker.manager.sessions[grand["id"]].token
-        code, body = await self.b.call("spawn", {"module": "echo"}, grand_token)
-        self.assertEqual(code, 403)
-        self.assertIn("no spawn depth left", body["error"])
+        # no depth limit: each child may spawn again, however deep
+        token = self.b.broker.manager.sessions[st["id"]].token
+        for depth in (2, 3):
+            child = await self.b.tool("spawn", token, module="echo", wait=True)
+            self.assertEqual(child["depth"], depth)
+            token = self.b.broker.manager.sessions[child["id"]].token
 
     async def test_only_spawner_or_operator_terminates(self):
         a = await self.register("a")

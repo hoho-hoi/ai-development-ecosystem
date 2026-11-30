@@ -740,3 +740,18 @@ if [ "$1" = cp ]; then mkdir -p "$3" && echo made > "$3/result.txt"; fi
             (spec.module.directory / "Dockerfile").write_text("ARG BASE\nFROM ${BASE}\n")
             with self.assertRaisesRegex(RuntimeError, "docker runner"):
                 asyncio.run(LocalRunner("http://b").start("s", spec, t / "bundle", {}, t / "err"))
+
+
+class NoSpawnDepthLimitTests(unittest.TestCase):
+    """v0.28: spawning has no depth limit; old keys are read and ignored."""
+
+    def test_old_keys_are_ignored(self):
+        from agora.config import BrokerConfig
+        from agora.modules import ModuleLimits
+
+        lim = ModuleLimits.model_validate({"maxSpawnDepth": 0, "maxConcurrent": 2})
+        self.assertEqual(lim.max_concurrent, 2)
+        self.assertFalse(hasattr(lim, "max_spawn_depth"))
+        cfg = BrokerConfig(place="p", max_spawn_depth=2)
+        self.assertNotIn("max_spawn_depth", cfg.model_dump())
+

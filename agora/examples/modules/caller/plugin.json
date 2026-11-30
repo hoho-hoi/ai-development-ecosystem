@@ -22,7 +22,7 @@
       "builtinTools": false,
       "sessionMode": "per_message",
       "limits": {
-        "maxSpawnDepth": 1,
+        
         "maxConcurrent": 2
       },
       "spawnableBy": [
