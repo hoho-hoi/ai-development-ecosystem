@@ -39,6 +39,8 @@ class LocalRunner(Runner):
             # The module's environment is an image layer; this runner has none.
             raise RuntimeError(f"module {spec.id} has a {MODULE_DOCKERFILE}: it needs the docker runner")
         workspace, agora = self.runtime_paths(bundle)
+        if spec.workspace.path is not None:  # a directory to work in directly
+            workspace = spec.workspace.path
         home = bundle / "home"
         # The bundle's agora/ dir becomes $HOME/.agora, mirroring the container layout.
         (home).mkdir(exist_ok=True)
@@ -58,6 +60,7 @@ class LocalRunner(Runner):
             agora_path=agora,
             broker_url=self.broker_url,
             info={"runner": self.name, "pid": proc.pid, "bundle": str(bundle),
+                  **({"workspace_dir": spec.workspace.path} if spec.workspace.path is not None else {}),
                   "harness": f"{spec.runtime.harness}@{spec.runtime.version} (local: {' '.join(spec.runtime.adapter)})"},
         )
 

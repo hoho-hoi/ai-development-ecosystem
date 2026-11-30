@@ -1,11 +1,16 @@
 """DockerRunner: one container per session.
 
-Flow: `docker create` (image pinned by digest, no host mounts) → `docker cp`
-the session bundle in as a tarball → `docker start -a -i`, whose stdio is the
+Flow: `docker create` (image pinned by digest) → `docker cp` the session
+bundle in as a tarball → `docker start -a -i`, whose stdio is the
 ACP connection. The image's entrypoint (images/common/entrypoint.sh) unpacks
 the bundle, hands it to the unprivileged `agent` user and execs the adapter.
 On termination the harness's own records are copied out with `docker cp`
 before the container is removed.
+
+The workspace is either part of the bundle (a fresh checkout) or, when the
+spawn named a directory (workspace.path), that host directory mounted at
+/workspace: the session works on it directly, as the directory's owner, and
+its changes stay there.
 """
 
 from __future__ import annotations
@@ -97,6 +102,9 @@ def build_create_args(
         "--pids-limit", str(lim.pids),
         "--workdir", CONTAINER_WORKSPACE,
     ]
+    if spec.workspace.path is not None:
+        args += ["--mount", f"type=bind,source={spec.workspace.path},target={CONTAINER_WORKSPACE}",
+                 "--env", "AGORA_WORKSPACE_MOUNTED=1"]
     if lim.memory:
         args += ["--memory", lim.memory]
     if lim.cpus:
@@ -117,10 +125,19 @@ def build_create_args(
     return args
 
 
+def _mounted(path: str) -> dict[str, str]:
+    """The handle's note of a mounted workspace, and the user the agent runs
+    as there (the directory's owner; see the entrypoint)."""
+    st = os.stat(path)
+    return {"workspace_dir": path, "user": f"{st.st_uid}:{st.st_gid}"}
+
+
 def pack_bundle(bundle: Path, dest: Path) -> None:
-    """Tar the bundle so it unpacks at / as /workspace and /home/agent/.agora."""
+    """Tar the bundle so it unpacks at / as /workspace (unless the workspace is
+    a mounted directory) and /home/agent/.agora."""
     with tarfile.open(dest, "w") as tar:
-        tar.add(bundle / "workspace", arcname=CONTAINER_WORKSPACE.lstrip("/"))
+        if (bundle / "workspace").exists():
+            tar.add(bundle / "workspace", arcname=CONTAINER_WORKSPACE.lstrip("/"))
         tar.add(bundle / "agora", arcname=CONTAINER_HB.lstrip("/"))
 
 
@@ -260,7 +277,8 @@ class DockerRunner(Runner):
             agora_path=CONTAINER_HB,
             broker_url=self.broker_url,
             info={"runner": self.name, "container": name, "image": image,
-                  "harness": f"{spec.runtime.harness}@{spec.runtime.version}", "bundle": str(bundle)},
+                  "harness": f"{spec.runtime.harness}@{spec.runtime.version}", "bundle": str(bundle),
+                  **(_mounted(spec.workspace.path) if spec.workspace.path is not None else {})},
         )
 
     async def _attach(self, name: str, stderr_path: Path) -> asyncio.subprocess.Process:
@@ -307,12 +325,15 @@ class DockerRunner(Runner):
 
     async def snapshot_workspace(self, handle: RunHandle, dest: Path, subpath: str = "") -> None:
         dest.parent.mkdir(parents=True, exist_ok=True)
+        if "workspace_dir" in handle.info:  # on the host already
+            await asyncio.to_thread(shutil.copytree, Path(handle.info["workspace_dir"]) / subpath, dest, symlinks=True)
+            return
         src = f"{CONTAINER_WORKSPACE}/{subpath}" if subpath else CONTAINER_WORKSPACE
         await _run(self.docker, "cp", f"{handle.info['container']}:{src}", str(dest))
 
     async def _exec(self, handle: RunHandle, argv: list[str], data: bytes | None = None) -> bytes:
         proc = await asyncio.create_subprocess_exec(
-            self.docker, "exec", "-i", "-u", "agent", "-w", CONTAINER_WORKSPACE, handle.info["container"], *argv,
+            self.docker, "exec", "-i", "-u", handle.info.get("user", "agent"), "-w", CONTAINER_WORKSPACE, handle.info["container"], *argv,
             stdin=asyncio.subprocess.PIPE, stdout=asyncio.subprocess.PIPE, stderr=asyncio.subprocess.PIPE,
         )
         out, err = await proc.communicate(data)
@@ -330,7 +351,7 @@ class DockerRunner(Runner):
 
     async def destroy(self, handle: RunHandle) -> None:
         bundle = Path(handle.info["bundle"])
-        if self.keep_bundles:
+        if self.keep_bundles and "workspace_dir" not in handle.info:
             # the work lives in the container: copy its workspace back over the
             # bundle's starting copy before the container goes, for looking back
             tmp = bundle / "workspace.final"

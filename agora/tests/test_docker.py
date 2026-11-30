@@ -92,6 +92,18 @@ class DockerTests(BrokerCase):
         for sid in (st["id"], twin["id"]):
             await self.b.tool("terminate", session=sid)
 
+    async def test_a_host_directory_is_worked_in_as_its_owner(self):
+        shared = self.tmp / "shared"
+        shared.mkdir()
+        os.chown(shared, 1234, 1234)  # someone other than the image's agent user
+        st = await self.b.tool("spawn", module="echo", workspace={"path": str(shared)}, wait=True, wait_timeout=120)
+        _, r = await self.ask(st["id"], "WRITE made.txt inside the container", wait=60)
+        self.assertEqual(r["body"], "wrote made.txt")
+        self.assertEqual((shared / "made.txt").read_text(), "inside the container")
+        self.assertEqual(((shared / "made.txt").stat().st_uid, (shared / "made.txt").stat().st_gid), (1234, 1234))
+        await self.b.tool("terminate", session=st["id"])
+        self.assertTrue((shared / "made.txt").exists())  # stays on the host
+
     async def test_codex_plan_login_in_container(self):
         st = await self.b.tool("spawn", module="codexplan", wait=True, wait_timeout=120)
         self.assertEqual(st["state"], "idle", st)

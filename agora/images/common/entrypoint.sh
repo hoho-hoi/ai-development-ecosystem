@@ -6,10 +6,23 @@
 # the ACP connection, so nothing else may be printed there.
 set -eu
 
+# A workspace mounted from the host (AGORA_WORKSPACE_MOUNTED) is left as it
+# is; the agent runs as its owner, so files it writes there belong to that
+# owner on the host too.
+if [ "${AGORA_WORKSPACE_MOUNTED:-}" = 1 ]; then
+    uid=$(stat -c %u /workspace); gid=$(stat -c %g /workspace)
+else
+    uid=$(id -u agent); gid=$(id -g agent)
+fi
+
 if [ -f /agora-bundle.tar ]; then
     tar -xf /agora-bundle.tar -C / >&2
     rm -f /agora-bundle.tar
-    chown -R agent:agent /workspace /home/agent
+    if [ "${AGORA_WORKSPACE_MOUNTED:-}" = 1 ]; then
+        chown -R "$uid:$gid" /home/agent
+    else
+        chown -R agent:agent /workspace /home/agent
+    fi
 fi
 
-exec setpriv --reuid=agent --regid=agent --init-groups env HOME=/home/agent USER=agent "$@"
+exec setpriv --reuid="$uid" --regid="$gid" --clear-groups env HOME=/home/agent USER=agent "$@"

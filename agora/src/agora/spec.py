@@ -86,13 +86,18 @@ class ModuleSource(_Model):
 
 
 class Workspace(_Model):
-    """The repository a session works in; given per spawn."""
+    """Where a session works; given per spawn. Either a fresh checkout of a
+    repository at a commit (repo, ref), or an existing directory (path) that
+    the session works in directly, shared with whoever else works there."""
 
     repo: str | None = None
     ref: str | None = None
+    path: str | None = None  # resolved by the broker to a directory on the host
 
     @model_validator(mode="after")
     def _ref_pinned(self) -> "Workspace":
+        if self.path is not None and (self.repo or self.ref):
+            raise ValueError("workspace.path is a directory to work in; give it without repo or ref")
         if self.repo and not self.ref:
             raise ValueError("workspace.ref is required when workspace.repo is set")
         if self.ref and not COMMIT_RE.match(self.ref):

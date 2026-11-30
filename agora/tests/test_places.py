@@ -351,6 +351,50 @@ class Clones(unittest.IsolatedAsyncioTestCase):
         # the clone got the source's records but its own config (instructions, settings)
         self.assertIn("You are the echo module.", await self.ask(twin["id"], "INSTRUCTIONS"))
 
+    async def test_a_directory_given_as_workspace_is_worked_in_directly_and_shared(self):
+        shared = self.tmp / "shared"
+        (shared / "sub").mkdir(parents=True)
+        (shared / "plan.txt").write_text("from the host")
+        a = await self.b.tool("spawn", module="echo", name="planner", workspace={"path": str(shared)})
+        self.assertEqual(a["state"], "idle", a)
+        self.assertEqual(json.loads(await self.ask(a["id"], "READ plan.txt")), "from the host")
+        await self.ask(a["id"], "WRITE change.txt written by the planner")
+        self.assertEqual((shared / "change.txt").read_text(), "written by the planner")  # on the host
+        ws_ev = self.b.events(session=a["id"], kinds=["session.workspace"])[0]
+        self.assertEqual(ws_ev["payload"]["path"], str(shared.resolve()))
+
+        # it passes its own workspace on, as it sees it: the child works in the same directory
+        res = json.loads(await self.ask(a["id"], 'BRIDGE spawn {"module": "echo", "name": "doer", "workspace": {"path": "."}}'))
+        b = json.loads(res["content"][0]["text"])
+        self.assertEqual(b["state"], "idle", b)
+        self.assertEqual(json.loads(await self.ask(b["id"], "READ change.txt")), "written by the planner")
+        await self.ask(b["id"], "WRITE change.txt changed by the doer")
+        self.assertEqual(json.loads(await self.ask(a["id"], "READ change.txt")), "changed by the doer")
+
+        # or a directory inside it
+        res = json.loads(await self.ask(a["id"], 'BRIDGE spawn {"module": "echo", "workspace": {"path": "sub"}}'))
+        c = json.loads(res["content"][0]["text"])
+        await self.ask(c["id"], "WRITE inner.txt in sub")
+        self.assertTrue((shared / "sub" / "inner.txt").exists())
+
+        # but nothing outside it
+        for bad in ("..", "/etc", "sub/../.."):
+            res = json.loads(await self.ask(a["id"], 'BRIDGE spawn ' + json.dumps({"module": "echo", "workspace": {"path": bad}})))
+            self.assertTrue(res.get("isError"), (bad, res))
+        await self.b.tool("terminate", session=c["id"], reason="done")
+        # a session on a checkout of its own has no directory to pass on
+        own = await self.b.tool("spawn", module="echo", workspace={"repo": str(self.repo), "ref": self.commit})
+        res = json.loads(await self.ask(own["id"], 'BRIDGE spawn {"module": "echo", "workspace": {"path": "."}}'))
+        self.assertTrue(res.get("isError"), res)
+        # the operator names a host path
+        code, _ = await self.b.call("spawn", {"module": "echo", "workspace": {"path": "relative/dir"}})
+        self.assertNotEqual(code, 200)
+
+        # the work stays where it was done
+        await self.b.tool("terminate", session=b["id"], reason="test over")
+        await self.b.tool("terminate", session=a["id"], reason="test over")
+        self.assertEqual((shared / "change.txt").read_text(), "changed by the doer")
+
     async def test_a_person_can_clone_itself_mid_turn(self):
         src = await self.b.tool("spawn", module="echo")
         await self.ask(src["id"], "REMEMBER who I am")

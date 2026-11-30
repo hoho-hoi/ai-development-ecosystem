@@ -1,3 +1,4 @@
+import dataclasses
 import asyncio
 import json
 import tarfile
@@ -416,6 +417,18 @@ class DockerArgsTests(unittest.TestCase):
         args = build_create_args("docker", "s-1", p, {}, "agora-net")
         self.assertIn("none", args)
         self.assertNotIn("host.docker.internal:host-gateway", args)
+
+    def test_a_workspace_directory_is_mounted(self):
+        with tempfile.TemporaryDirectory() as t:
+            p = make_spec(Path(t))
+            p = dataclasses.replace(p, workspace=Workspace(path=t))
+            args = build_create_args("docker", "s-1", p, {}, "agora-net")
+        self.assertIn(f"type=bind,source={t},target=/workspace", args)
+        self.assertIn("AGORA_WORKSPACE_MOUNTED=1", args)
+
+    def test_workspace_path_is_not_a_checkout(self):
+        with self.assertRaises(ValueError):
+            Workspace(path="/x", repo="https://example.com/r.git", ref="a" * 40)
 
     def test_pack_bundle_layout(self):
         with tempfile.TemporaryDirectory() as t:

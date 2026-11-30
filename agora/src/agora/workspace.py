@@ -1,8 +1,8 @@
 """Host-side workspace preparation.
 
-The workspace is built on the host from a pinned commit and then copied into
-the session's container; the host's own working copy is never mounted. Its
-files are left as they are: harnesses are configured not to read project-level
+A workspace is either built on the host from a pinned commit and copied into
+the session's body, or an existing directory the session works in directly
+(shared with whoever else works there). Its files are left as they are: harnesses are configured not to read project-level
 instructions or settings on their own (see harness.py).
 """
 
@@ -25,7 +25,7 @@ def _git(*args: str, cwd: Path | None = None) -> str:
     # Hooks and templates from the host must not run or land in the clone
     # (`--template=` on clone, hooksPath for every command).
     proc = subprocess.run(
-        ["git", "-c", "core.hooksPath=/dev/null", *args],
+        ["git", "-c", "core.hooksPath=/dev/null", "-c", "safe.directory=*", *args],
         cwd=cwd,
         env=env,
         capture_output=True,
@@ -50,4 +50,15 @@ def prepare_workspace(ws: Workspace, dest: Path) -> dict[str, Any]:
         manifest["head"] = head
     else:
         dest.mkdir(parents=True)
+    return manifest
+
+
+def shared_workspace(path: str) -> dict[str, Any]:
+    """What an existing directory looked like when a session started in it."""
+    manifest: dict[str, Any] = {"path": path, "head": None}
+    try:
+        manifest["head"] = _git("rev-parse", "HEAD", cwd=Path(path))
+        manifest["dirty"] = bool(_git("status", "--porcelain", cwd=Path(path)))
+    except WorkspaceError:
+        pass  # not a git checkout (or no commit yet)
     return manifest
