@@ -423,8 +423,9 @@ class DockerArgsTests(unittest.TestCase):
             p = make_spec(Path(t))
             p = dataclasses.replace(p, workspace=Workspace(path=t))
             args = build_create_args("docker", "s-1", p, {}, "agora-net")
-        self.assertIn(f"type=bind,source={t},target=/workspace", args)
-        self.assertIn("AGORA_WORKSPACE_MOUNTED=1", args)
+        self.assertIn(f"type=bind,source={t},target={t}", args)  # the same path inside
+        self.assertIn(f"AGORA_WORKSPACE_MOUNTED={t}", args)
+        self.assertEqual(args[args.index("--workdir") + 1], t)
 
     def test_workspace_path_is_not_a_checkout(self):
         with self.assertRaises(ValueError):

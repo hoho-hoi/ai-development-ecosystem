@@ -9,7 +9,7 @@ before the container is removed.
 
 The workspace is either part of the bundle (a fresh checkout) or, when the
 spawn named a directory (workspace.path), that host directory mounted at
-/workspace: the session works on it directly, as the directory's owner, and
+the same path inside: the session works on it directly, as the directory's owner, and
 its changes stay there.
 """
 
@@ -100,11 +100,13 @@ def build_create_args(
         *[a for cap in CAPS for a in ("--cap-add", cap)],
         "--security-opt", "no-new-privileges",
         "--pids-limit", str(lim.pids),
-        "--workdir", CONTAINER_WORKSPACE,
+        "--workdir", spec.workspace.path or CONTAINER_WORKSPACE,
     ]
     if spec.workspace.path is not None:
-        args += ["--mount", f"type=bind,source={spec.workspace.path},target={CONTAINER_WORKSPACE}",
-                 "--env", "AGORA_WORKSPACE_MOUNTED=1"]
+        # at the same path as on the host, so absolute paths (git worktrees,
+        # paths in messages) mean the same thing everywhere
+        args += ["--mount", f"type=bind,source={spec.workspace.path},target={spec.workspace.path}",
+                 "--env", f"AGORA_WORKSPACE_MOUNTED={spec.workspace.path}"]
     if lim.memory:
         args += ["--memory", lim.memory]
     if lim.cpus:
@@ -273,7 +275,7 @@ class DockerRunner(Runner):
             tar_path.unlink(missing_ok=True)
         return RunHandle(
             process=proc,
-            workspace_path=CONTAINER_WORKSPACE,
+            workspace_path=spec.workspace.path or CONTAINER_WORKSPACE,
             agora_path=CONTAINER_HB,
             broker_url=self.broker_url,
             info={"runner": self.name, "container": name, "image": image,
@@ -333,7 +335,7 @@ class DockerRunner(Runner):
 
     async def _exec(self, handle: RunHandle, argv: list[str], data: bytes | None = None) -> bytes:
         proc = await asyncio.create_subprocess_exec(
-            self.docker, "exec", "-i", "-u", handle.info.get("user", "agent"), "-w", CONTAINER_WORKSPACE, handle.info["container"], *argv,
+            self.docker, "exec", "-i", "-u", handle.info.get("user", "agent"), "-w", handle.workspace_path, handle.info["container"], *argv,
             stdin=asyncio.subprocess.PIPE, stdout=asyncio.subprocess.PIPE, stderr=asyncio.subprocess.PIPE,
         )
         out, err = await proc.communicate(data)
