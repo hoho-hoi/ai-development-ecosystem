@@ -80,7 +80,7 @@ from .spec import BROKER_TOOLS, Catalog, Spec, Workspace
 from .telemetry import Telemetry
 from .runner import RunHandle, Runner
 from .store import StateStore, now
-from .workspace import prepare_workspace, shared_workspace
+from .workspace import shared_workspace
 
 log = logging.getLogger(__name__)
 
@@ -466,9 +466,10 @@ class SessionManager:
                               "module_path or place with it")
         if not module and not module_workspace_path:
             raise BrokerError("spawn needs a module (or module_workspace_path)")
-        if place and place != self.place and (workspace or {}).get("path") is not None:
-            raise BrokerError("workspace.path is a directory at this place; it cannot be given to another place")
         if place and place != self.place:
+            # The directory is one on that place's host, named as the caller there would see it.
+            if not (workspace or {}).get("path"):
+                raise BrokerError(f"spawn at {place} needs workspace.path: a directory on {place}'s host")
             # Born elsewhere; the task is then an ordinary signed message from the caller.
             args = {"module": module, "workspace": workspace, "name": name, "wait": wait,
                     "wait_timeout": wait_timeout, "module_ref": module_ref, "module_path": module_path}
@@ -484,6 +485,11 @@ class SessionManager:
             raise BrokerError(f"bad workspace: {e}") from None
         if ws.path is not None:
             ws = ws.model_copy(update={"path": self._workspace_dir(caller, ws.path)})
+        elif caller.kind == "managed" and caller.meta.get("workspace_dir"):
+            ws = Workspace(path=caller.meta["workspace_dir"])  # by default, where the caller works
+        else:
+            raise BrokerError("spawn needs a workspace: {\"path\": <a directory on this place's host>} "
+                              "(a session that leaves it out works where its caller works)")
         try:
             if module_workspace_path:
                 spec = await self._workspace_module(caller, module_workspace_path, ws)
@@ -494,7 +500,7 @@ class SessionManager:
             raise NotFound(str(e)) from None
         except ValueError as e:  # SpecError, ModuleError
             raise BrokerError(str(e)) from None
-        s = await self._born(caller, spec, name, {"ref": ws.ref, "workspace_dir": ws.path})
+        s = await self._born(caller, spec, name, {"workspace_dir": ws.path})
         self.store.record(
             "session.spawn",
             session_id=s.id,
@@ -524,8 +530,8 @@ class SessionManager:
         if caller.kind == "managed":
             own = caller.meta.get("workspace_dir")
             if not own or caller.handle is None:
-                raise BrokerError("workspace.path: your workspace is a checkout of your own, not a directory "
-                                  "others can work in; give {repo, ref} instead")
+                raise BrokerError("workspace.path: you have no directory of your own to pass on "
+                                  "(started before v0.29.0); the operator can give a host path")
             seen = PurePosixPath(caller.handle.workspace_path)
             p = PurePosixPath(posixpath.normpath(str(seen / path)))  # an absolute path stays as it is
             if not p.is_relative_to(seen):
@@ -581,8 +587,7 @@ class SessionManager:
         spec = src.spec
         s = await self._born(
             caller, spec, name or f"{src.name}-clone",
-            {"ref": src.meta.get("ref"), "cloned_from": self.address(src),
-             "workspace_dir": src.meta.get("workspace_dir")},
+            {"cloned_from": self.address(src), "workspace_dir": src.meta.get("workspace_dir")},
         )
         bundle = self.cfg.state_dir / "bundles" / s.id
         seed = bundle.parent / f"{s.id}.seed"
@@ -626,10 +631,9 @@ class SessionManager:
         try:
             if seed is None:
                 bundle.mkdir(parents=True)
-                if spec.workspace.path is not None:
-                    manifest = await asyncio.to_thread(shared_workspace, spec.workspace.path)
-                else:
-                    manifest = await asyncio.to_thread(prepare_workspace, spec.workspace, bundle / "workspace")
+                if spec.workspace.path is None:
+                    raise RuntimeError("no workspace directory")
+                manifest = await asyncio.to_thread(shared_workspace, spec.workspace.path)
                 self.store.record("session.workspace", session_id=s.id, **manifest)
             else:
                 self.store.record("session.workspace", session_id=s.id, cloned_from=s.meta.get("cloned_from"))

@@ -172,7 +172,8 @@ class TwoPlaces(unittest.IsolatedAsyncioTestCase):
         got = await self.reply(self.pc1, child["task_message_id"], child["address"], token)
         self.assertEqual(got["body"], "echo: from a")
         # but not locked, whose spawnableBy is [reviewer]
-        code, body = await self.pc1.call("spawn", {"module": "locked", "place": "pc2"}, token)
+        code, body = await self.pc1.call("spawn", {"module": "locked", "place": "pc2",
+                                                  "workspace": self.pc1.default_workspace}, token)
         self.assertEqual(code, 403, body)
         # only an operator, the parent or the person itself may terminate
         _, other = await self.pc1.register("other")
@@ -185,7 +186,7 @@ class TwoPlaces(unittest.IsolatedAsyncioTestCase):
         code, body = await self.pc1.call("send", {"to": "someone@pc3", "body": "x"})
         self.assertEqual(code, 404, body)
         self.assertIn("unknown place", body["error"])
-        code, body = await self.pc1.call("spawn", {"module": "echo", "place": "pc3"})
+        code, body = await self.pc1.call("spawn", {"module": "echo", "place": "pc3", "workspace": self.pc1.default_workspace})
         self.assertEqual(code, 404, body)
 
     # --- what a place accepts from another ---------------------------------------
@@ -320,7 +321,7 @@ class Clones(unittest.IsolatedAsyncioTestCase):
         done = await self.b.tool("terminate", session=st["id"], reason="test over")
         self.assertEqual(done["state"], "terminated")
 
-    async def test_clone_keeps_memories_and_workspace_then_diverges(self):
+    async def test_clone_keeps_memories_and_works_in_the_same_directory(self):
         src = await self.b.tool("spawn", module="echo", name="thinker")
         await self.ask(src["id"], "REMEMBER apple")
         await self.ask(src["id"], "WRITE note.txt written before the clone")
@@ -338,13 +339,13 @@ class Clones(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(memory["loaded"], [twin["acp_session_id"]])  # resumed with ACP session/load
         self.assertEqual(json.loads(await self.ask(twin["id"], "READ note.txt")), "written before the clone")
 
-        # from here on they are two people
+        # from here on they are two people, working in the same directory
         await self.ask(src["id"], "REMEMBER banana")
         await self.ask(twin["id"], "REMEMBER cherry")
         self.assertEqual(json.loads(await self.ask(src["id"], "MEMORY"))["memory"], ["apple", "banana"])
         self.assertEqual(json.loads(await self.ask(twin["id"], "MEMORY"))["memory"], ["apple", "cherry"])
         await self.ask(twin["id"], "WRITE note.txt changed by the clone")
-        self.assertEqual(json.loads(await self.ask(src["id"], "READ note.txt")), "written before the clone")
+        self.assertEqual(json.loads(await self.ask(src["id"], "READ note.txt")), "changed by the clone")
 
         clone_ev = self.b.events(session=twin["id"], kinds=["session.clone"])[0]
         self.assertEqual(clone_ev["payload"]["source"], src["address"])
@@ -382,10 +383,12 @@ class Clones(unittest.IsolatedAsyncioTestCase):
             res = json.loads(await self.ask(a["id"], 'BRIDGE spawn ' + json.dumps({"module": "echo", "workspace": {"path": bad}})))
             self.assertTrue(res.get("isError"), (bad, res))
         await self.b.tool("terminate", session=c["id"], reason="done")
-        # a session on a checkout of its own has no directory to pass on
-        own = await self.b.tool("spawn", module="echo", workspace={"repo": str(self.repo), "ref": self.commit})
-        res = json.loads(await self.ask(own["id"], 'BRIDGE spawn {"module": "echo", "workspace": {"path": "."}}'))
-        self.assertTrue(res.get("isError"), res)
+        # leaving it out, the child works where its caller works
+        res = json.loads(await self.ask(a["id"], 'BRIDGE spawn {"module": "echo", "name": "heir"}'))
+        d = json.loads(res["content"][0]["text"])
+        await self.ask(d["id"], "WRITE heir.txt by default")
+        self.assertEqual((shared / "heir.txt").read_text(), "by default")
+        await self.b.tool("terminate", session=d["id"], reason="done")
         # the operator names a host path
         code, _ = await self.b.call("spawn", {"module": "echo", "workspace": {"path": "relative/dir"}})
         self.assertNotEqual(code, 200)

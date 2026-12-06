@@ -19,7 +19,7 @@ from agora.spec import (BROKER_TOOLS, CLAUDE_BUILTINS, Catalog, HarnessOverride,
                         Network, Permissions, Workspace, load_module_dir, resolve)
 from agora.runner.docker import build_create_args, pack_bundle
 from agora.store import StateStore
-from agora.workspace import WorkspaceError, prepare_workspace
+from agora.workspace import WorkspaceError, shared_workspace
 
 
 _counter = [0]
@@ -81,11 +81,12 @@ class SpecTests(unittest.TestCase):
             with self.assertRaises(ValueError):
                 make_spec(Path(t), runtime={"env": {"bad name": "x"}})
 
-    def test_workspace_ref_must_be_a_commit(self):
-        with self.assertRaisesRegex(ValueError, "full commit SHA"):
-            Workspace.model_validate({"repo": "/r", "ref": "main"})
-        with self.assertRaisesRegex(ValueError, "required"):
-            Workspace.model_validate({"repo": "/r"})
+    def test_workspace_is_a_directory_only(self):
+        with self.assertRaisesRegex(ValueError, "only path"):
+            Workspace.model_validate({"repo": "/r", "ref": "a" * 40})
+        with self.assertRaisesRegex(ValueError, "only path"):
+            Workspace.model_validate({"path": "/d", "ref": "a" * 40})
+        self.assertEqual(Workspace.model_validate({"path": "/d"}).path, "/d")
 
     def test_unknown_extension_fields_rejected(self):
         with tempfile.TemporaryDirectory() as t:
@@ -123,7 +124,7 @@ class SpecTests(unittest.TestCase):
             self.assertEqual(spec.fingerprint, again.fingerprint)
             (d / NS / "AGENTS.md").write_text("two")
             self.assertNotEqual(spec.fingerprint, resolve(load_module_dir(d), spec.source).fingerprint)
-            ws = resolve(load_module_dir(d), spec.source, workspace=Workspace(repo="/r", ref="a" * 40))
+            ws = resolve(load_module_dir(d), spec.source, workspace=Workspace(path="/r"))
             self.assertNotEqual(ws.fingerprint, resolve(load_module_dir(d), spec.source).fingerprint)
 
     def test_catalog_lists_registered_modules(self):
@@ -142,26 +143,15 @@ class SpecTests(unittest.TestCase):
 
 
 class WorkspaceTests(unittest.TestCase):
-    def test_pinned_and_left_as_is(self):
+    def test_a_directory_is_noted_as_it_is(self):
         with tempfile.TemporaryDirectory() as t:
             t = Path(t)
             repo, a, b = make_repo(t)
-            m = prepare_workspace(Workspace(repo=str(repo), ref=a), t / "ws")
-            self.assertEqual(m["head"], a)
-            self.assertTrue((t / "ws" / "src" / "AGENTS.md").exists())  # nothing is removed
-            self.assertTrue((t / "ws" / ".claude").is_dir())
-            self.assertFalse((t / "ws" / "later.txt").exists())  # commit b is not there
-            self.assertTrue((t / "ws" / ".git").is_dir())
-
-            m2 = prepare_workspace(Workspace(repo=str(repo), ref=b), t / "ws2")
-            self.assertEqual(m2["head"], b)
-            self.assertTrue((t / "ws2" / "later.txt").exists())
-
-    def test_no_repo_gives_empty_workspace(self):
-        with tempfile.TemporaryDirectory() as t:
-            m = prepare_workspace(Workspace(), Path(t) / "ws")
-            self.assertIsNone(m["head"])
-            self.assertEqual(list((Path(t) / "ws").iterdir()), [])
+            m = shared_workspace(str(repo))
+            self.assertEqual(m["path"], str(repo))
+            self.assertEqual(m["head"], b)
+            self.assertFalse(m["dirty"])
+            self.assertIsNone(shared_workspace(str(t / "x" if (t / "x").mkdir() is None else t))["head"])
 
 
 class HarnessConfigTests(unittest.TestCase):

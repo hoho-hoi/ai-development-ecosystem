@@ -61,8 +61,8 @@ TOOL_SCHEMAS: list[dict[str, Any]] = [
             "properties": {
                 "module": {**S, "description": "Module id (as list_modules shows it)"},
                 "task": {**S, "description": "First message to the new session"},
-                "workspace": {"type": "object", "description": "Where the session works: {path} to work in an existing directory itself (yours, or a directory inside it, as you see it; the operator gives a host path) — shared, so changes are seen by everyone working there; or {repo, ref (full commit SHA)} for a fresh checkout of its own",
-                              "properties": {"repo": S, "ref": S, "path": S}},
+                "workspace": {"type": "object", "description": "Where the session works: {path}, a directory it works in directly, shared with everyone working there (yours or one inside it, as you see it; the operator gives a host path; at another place, a directory on that place's host). Leave it out to have the session work where you work",
+                              "properties": {"path": S}},
                 "module_ref": {**S, "description": "Full commit SHA of the module's repository to run instead of the registered one (e.g. a candidate version)"},
                 "module_path": {**S, "description": "Path of another module in the same repository as `module`, to run that module instead (e.g. one being written and not registered yet); with module_ref, at that commit"},
                 "module_workspace_path": {**S, "description": "Path of a module in your own workspace (relative to it, or absolute inside it), to run it as it is now (e.g. one you are writing); give no module with it"},

@@ -203,8 +203,13 @@ class RunningBroker:
         adapter = ["python3", "/opt/agora/fake_acp_agent.py"] if docker_image else [sys.executable, str(FAKE_AGENT)]
         fake = {"adapter": adapter, **({"image": docker_image} if docker_image else {})}
         self.place = place
-        # Fixture convenience: echo and locked work in this repository unless told otherwise.
-        self.default_workspace = {"repo": str(repo), "ref": commit}
+        # Fixture convenience: sessions work in a checkout of this repository unless told otherwise.
+        work = home / "work"
+        if not work.exists():
+            work.parent.mkdir(parents=True, exist_ok=True)
+            subprocess.run(["git", "clone", "-q", str(repo), str(work)], check=True)
+            subprocess.run(["git", "-C", str(work), "checkout", "-q", "--detach", commit], check=True)
+        self.default_workspace = {"path": str(work)}
         self.cfg = BrokerConfig(
             place=place,
             state_dir=home / "state",
@@ -340,8 +345,7 @@ class RunningBroker:
         return 200, {"token": sid, "session_id": me["id"], "name": me["name"]}
 
     async def tool(self, tool_name: str, token: str | None = None, /, **args: Any) -> Any:
-        if tool_name == "spawn" and args.get("module") in ("echo", "locked") and "workspace" not in args \
-                and not args.get("place"):
+        if tool_name == "spawn" and "workspace" not in args:  # at another place too: the same host in tests
             args["workspace"] = self.default_workspace
         code, body = await self.call(tool_name, args, token)
         if code != 200:

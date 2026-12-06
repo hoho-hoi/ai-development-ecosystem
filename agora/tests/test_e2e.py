@@ -114,7 +114,7 @@ class LifecycleTests(BrokerCase):
         self.assertEqual(done["state"], "terminated")
         self.assertFalse((self.b.cfg.history_dir / "sessions" / sid / "harness").exists())  # no records of its own
         # its files stay for looking back (keep_bundles defaults to true)
-        self.assertTrue((self.b.cfg.state_dir / "bundles" / sid / "workspace").exists(), "bundle removed")
+        self.assertTrue((self.b.cfg.state_dir / "bundles" / sid).exists(), "bundle removed")
         listed = (await self.b.tool("list_sessions"))["sessions"]
         self.assertNotIn(sid, [s["id"] for s in listed])
 
@@ -533,7 +533,8 @@ class PolicyTests(BrokerCase):
         # external may spawn echo, not locked
         st = await self.b.tool("spawn", ext["token"], module="echo", wait=True)
         self.assertEqual(st["state"], "idle")
-        code, body = await self.b.call("spawn", {"module": "locked"}, ext["token"])
+        code, body = await self.b.call("spawn", {"module": "locked", "workspace": self.b.default_workspace},
+                                       ext["token"])
         self.assertEqual(code, 403, body)
         # no depth limit: each child may spawn again, however deep
         token = self.b.broker.manager.sessions[st["id"]].token
@@ -554,8 +555,15 @@ class PolicyTests(BrokerCase):
     async def test_bad_requests(self):
         code, body = await self.b.call("spawn", {"module": "echo", "bogus": 1})
         self.assertEqual(code, 400)
-        code, _ = await self.b.call("spawn", {"module": "nope"})
+        code, _ = await self.b.call("spawn", {"module": "nope", "workspace": self.b.default_workspace})
         self.assertEqual(code, 404)
+        # the operator always says where the session works: a host directory, nothing else
+        code, body = await self.b.call("spawn", {"module": "echo"})
+        self.assertEqual(code, 400)
+        self.assertIn("needs a workspace", body["error"])
+        code, body = await self.b.call("spawn", {"module": "echo", "workspace": {"repo": "/r", "ref": "a" * 40}})
+        self.assertEqual(code, 400)
+        self.assertIn("only path", body["error"])
         code, _ = await self.b.call("list_modules", {}, token="wrong")
         self.assertEqual(code, 403)
         code, _ = await self.b.register("x", token="wrong")

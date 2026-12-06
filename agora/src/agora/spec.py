@@ -86,23 +86,20 @@ class ModuleSource(_Model):
 
 
 class Workspace(_Model):
-    """Where a session works; given per spawn. Either a fresh checkout of a
-    repository at a commit (repo, ref), or an existing directory (path) that
-    the session works in directly, shared with whoever else works there."""
+    """Where a session works: a directory on the place's host (path), worked in
+    directly and shared with whoever else works there. Given per spawn; a
+    session that spawns without one passes on its own. The container keeps
+    only the environment (tools, terminal) apart, not the files."""
 
-    repo: str | None = None
-    ref: str | None = None
     path: str | None = None  # resolved by the broker to a directory on the host
 
-    @model_validator(mode="after")
-    def _ref_pinned(self) -> "Workspace":
-        if self.path is not None and (self.repo or self.ref):
-            raise ValueError("workspace.path is a directory to work in; give it without repo or ref")
-        if self.repo and not self.ref:
-            raise ValueError("workspace.ref is required when workspace.repo is set")
-        if self.ref and not COMMIT_RE.match(self.ref):
-            raise ValueError("workspace.ref must be a full commit SHA; branches and tags are rejected")
-        return self
+    @model_validator(mode="before")
+    @classmethod
+    def _path_only(cls, data: Any) -> Any:
+        if isinstance(data, dict) and ({"repo", "ref"} & set(data)):
+            raise ValueError("workspace takes only path (a directory); {repo, ref} checkouts were removed in "
+                             "v0.29.0: clone the repository into a directory and give its path")
+        return data
 
 
 class HarnessOverride(_Model):
