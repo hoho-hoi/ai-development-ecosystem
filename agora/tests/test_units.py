@@ -173,6 +173,9 @@ class HarnessConfigTests(unittest.TestCase):
             codex = make_spec(Path(t), runtime={"harness": "codex"})
             prepare_harness_config(codex, Path(t) / "o", "/rt", "be brief", [])
             self.assertIn("project_doc_max_bytes = 0", (Path(t) / "o/codex/config.toml").read_text())
+            self.assertIn("[features.code_mode]\ndefault_exec_yield_time_ms = 600000", (Path(t) / "o/codex/config.toml").read_text())
+            agents = (Path(t) / "o/codex/AGENTS.md").read_text()
+            self.assertTrue(agents.startswith("be brief") and '"yield_time_ms": 600000' in agents)
 
     def test_codex_without_instructions_disables_agents_md(self):
         with tempfile.TemporaryDirectory() as t:

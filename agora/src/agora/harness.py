@@ -16,6 +16,22 @@ from pathlib import Path
 from .modules import ResolvedModule
 from .spec import Spec
 
+# Codex code mode: how long a running cell runs before it goes back to the model
+CODEX_EXEC_YIELD_MS = 600_000  # receive waits at most 600 s
+# Codex picks short yields itself and then polls; each poll is a model request
+# carrying the whole conversation. Told to every Codex session with instructions.
+CODEX_WAITING = """
+
+## Waiting (Codex code mode)
+
+Every time a running cell hands control back to you is one more model request that
+carries this whole conversation. So when you wait for something slow (a reply with
+`receive`, a long command), wait in one long stretch instead of polling: start the cell
+with `// @exec: {"yield_time_ms": 600000}`, give `receive` its longest `wait` (600),
+and if you still have to call `wait`, pass `"yield_time_ms": 600000`. A cell returns as
+soon as its result is in, so a long yield costs nothing when the result comes quickly.
+"""
+
 
 def _copy_skills(skill_dirs: list[Path], dest: Path) -> list[str]:
     names = []
@@ -102,11 +118,15 @@ def prepare_harness_config(
                 'exclude = ["AGORA_LLM_KEY", "AGORA_LLM_URL"]',
             ]
         if instructions is not None:
-            (d / "AGENTS.md").write_text(instructions, encoding="utf-8")  # $CODEX_HOME/AGENTS.md
+            (d / "AGENTS.md").write_text(instructions.rstrip() + "\n" + CODEX_WAITING, encoding="utf-8")  # $CODEX_HOME/AGENTS.md
         # No AGENTS.md from the workspace (project docs); the module's own,
         # above, is read from CODEX_HOME and is not a project doc.
         tables = lines.index("[model_providers.agora]") - 1 if "[model_providers.agora]" in lines else len(lines)
         lines.insert(tables, "project_doc_max_bytes = 0")
+        # Code mode hands a running cell back to the model after a short yield, and
+        # every wait for it is a model request carrying the whole context. A cell
+        # waiting on agora (receive, up to 600 s) or a long command yields only then.
+        lines += ["", "[features.code_mode]", f"default_exec_yield_time_ms = {CODEX_EXEC_YIELD_MS}"]
         _copy_skills(skill_dirs, d / "skills")
         (d / "config.toml").write_text("\n".join(lines) + "\n", encoding="utf-8")
         env["CODEX_HOME"] = f"{runtime_dir}/codex"
