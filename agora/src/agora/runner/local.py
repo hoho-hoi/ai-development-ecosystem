@@ -19,6 +19,11 @@ from . import STREAM_LIMIT, RunHandle, Runner
 
 
 PASSTHROUGH = ("PATH", "LANG", "LC_ALL", "TERM", "TZ", "SSL_CERT_FILE", "HTTPS_PROXY", "NO_PROXY")
+if os.name == "nt":
+    # Windows programs cannot start without these (node aborts in its crypto setup
+    # without SYSTEMROOT; shells need COMSPEC and PATHEXT).
+    PASSTHROUGH += ("SYSTEMROOT", "WINDIR", "COMSPEC", "PATHEXT", "SYSTEMDRIVE", "PROGRAMDATA",
+                    "PROGRAMFILES", "PROGRAMFILES(X86)", "NUMBER_OF_PROCESSORS", "PROCESSOR_ARCHITECTURE")
 
 
 class LocalRunner(Runner):

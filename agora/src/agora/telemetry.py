@@ -15,7 +15,8 @@ One trace per turn, so a trace store shows a session as a conversation
                           with the event as input.value and the payload as
                           output.value
 
-Every span carries session.id (the session's id) and the session's module,
+Every span carries session.id (the session's id), agora.place (the place the
+session lives at: places may share one trace store) and the session's module,
 version, model and harness; a spawned session's spans carry agora.parent (the
 session that spawned it).
 """
@@ -41,6 +42,7 @@ class Telemetry:
 
     def __init__(self, endpoint: str | None = None, place: str = "", exporter: Any = None):
         self.enabled = bool(endpoint or exporter)
+        self.place = place
         self._sessions: dict[str, dict[str, Any]] = {}  # session id -> attributes for its spans
         self._turns: dict[str, Any] = {}  # session id -> current turn span
         if not self.enabled:
@@ -57,7 +59,8 @@ class Telemetry:
         self.tracer = self.provider.get_tracer("agora")
 
     def _attrs(self, session_id: str | None) -> dict[str, Any]:
-        return {"session.id": session_id, **self._sessions.get(session_id or "", {})}
+        # the place as a span attribute too: a trace store's SQL does not show resource attributes
+        return {"session.id": session_id, "agora.place": self.place or None, **self._sessions.get(session_id or "", {})}
 
     def session_start(self, session_id: str, parent_id: str | None, attrs: dict[str, Any]) -> None:
         if self.enabled:

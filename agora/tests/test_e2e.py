@@ -749,6 +749,7 @@ class GatewayAndTelemetryTests(unittest.IsolatedAsyncioTestCase):
         # a root of its own, shown as a conversation: what was given and what was written
         self.assertIsNone(turn.parent)
         self.assertEqual(turn.attributes["session.id"], st["id"])
+        self.assertEqual(turn.attributes["agora.place"], "pc1")  # places may share one trace store
         self.assertEqual(turn.attributes["input.value"].split("\n")[0], "from: operator@pc1")
         self.assertIn("output.value", turn.attributes)
         self.assertEqual(turn.attributes["gen_ai.request.model"], "test-model-1")
