@@ -118,9 +118,6 @@ class BrokerConfig(BaseModel):
     # (container) stops, and starts again with the same conversation when a
     # message comes. None: never. Sessions are never ended for running long.
     idle_stop_minutes: float | None = 60
-    # The broker's own Codex login (a CODEX_HOME holding auth.json), used by
-    # runtimes with login: chatgpt. Default: <state_dir>/codex-login.
-    codex_login_dir: Path | None = None
 
     # Directory that relative paths (local modules) are resolved against.
     base_dir: Path = Field(default_factory=Path.cwd, exclude=True)
@@ -131,10 +128,6 @@ class BrokerConfig(BaseModel):
         if not PLACE_NAME_RE.match(v):
             raise ValueError(f"place name {v!r} must be lowercase letters, digits and '-'")
         return v
-
-    @property
-    def codex_login_path(self) -> Path:
-        return self.codex_login_dir or self.state_dir / "codex-login"
 
     @property
     def history_dir(self) -> Path:
@@ -169,10 +162,6 @@ def load_config(path: str | Path | None) -> BrokerConfig:
     cfg.base_dir = path.parent.resolve()
     if not cfg.state_dir.is_absolute():
         cfg.state_dir = (path.parent / cfg.state_dir).resolve()
-    if cfg.codex_login_dir is not None:
-        cfg.codex_login_dir = cfg.codex_login_dir.expanduser()
-        if not cfg.codex_login_dir.is_absolute():
-            cfg.codex_login_dir = (path.parent / cfg.codex_login_dir).resolve()
     return cfg
 
 

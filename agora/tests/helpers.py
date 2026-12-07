@@ -6,7 +6,6 @@ from __future__ import annotations
 import asyncio
 import json
 import re
-import os
 import subprocess
 import sys
 import urllib.error
@@ -105,39 +104,6 @@ def make_module_repo(root: Path) -> tuple[Path, str]:
     return repo, git(repo, "rev-parse", "HEAD")
 
 
-def fake_jwt(claims: dict) -> str:
-    import base64
-
-    def enc(d: dict) -> str:
-        return base64.urlsafe_b64encode(json.dumps(d).encode()).decode().rstrip("=")
-
-    return f"{enc({'alg': 'none'})}.{enc(claims)}.sig"
-
-
-FAKE_ACCESS_TOKEN_MARK = "access-secret-mark-1234567890"
-FAKE_REFRESH_TOKEN = "rt-refresh-secret-0987654321"
-
-
-def make_codex_login(login_dir: Path, expires_in: float = 10 * 86400) -> dict:
-    """An auth.json shaped like a Codex ChatGPT login."""
-    import time
-
-    login_dir.mkdir(parents=True, exist_ok=True)
-    auth = {
-        "OPENAI_API_KEY": None,
-        "tokens": {
-            "id_token": fake_jwt({"email": "me@example.com",
-                                  "https://api.openai.com/auth": {"chatgpt_plan_type": "plus"}}),
-            "access_token": fake_jwt({"exp": int(time.time() + expires_in), "mark": FAKE_ACCESS_TOKEN_MARK}),
-            "refresh_token": FAKE_REFRESH_TOKEN,
-            "account_id": "acct-1",
-        },
-        "last_refresh": "2026-10-18T00:00:00Z",
-    }
-    (login_dir / "auth.json").write_text(json.dumps(auth))
-    return auth
-
-
 def _module(d: Path, name: str, ext: dict, instructions: str | None = None, skill: bool = False,
             copy_from: Path | None = None) -> Path:
     import shutil
@@ -170,7 +136,7 @@ def write_modules(home: Path, module_repo: tuple[Path, str]) -> list[dict]:
         _module(mdir / "echo", "echo", {**base, "spawnableBy": ["external", "echo"]},
                 "You are the echo module.\n", skill=True),
         _module(mdir / "locked", "locked", {**base, "spawnableBy": ["reviewer"]}, "Locked.\n"),
-        _module(mdir / "codexplan", "codexplan", {"runtimes": [{**plain, "harness": "codex", "login": "chatgpt"}],
+        _module(mdir / "codexmod", "codexmod", {"runtimes": [{**plain, "harness": "codex"}],
                 "builtinTools": False, "limits": TEST_LIMITS}, copy_from=agent),
         # a harness that cannot resume a conversation
         _module(mdir / "noload", "noload", {"runtimes": [{**plain, "env": {"FAKE_NO_LOAD": "1"}}], "limits": TEST_LIMITS},
@@ -220,10 +186,8 @@ class RunningBroker:
             allow_local_runner=not docker_image,
             docker={"network": "agora-test-net"},
             max_sessions=6,
-            codex_login_dir=tmp / "codex-login",
             llm_gateway=llm_gateway,
         )
-        make_codex_login(tmp / "codex-login")
         if telemetry is None:  # the place's history goes to telemetry: keep it in memory to read back
             from opentelemetry.sdk.trace.export.in_memory_span_exporter import InMemorySpanExporter
 

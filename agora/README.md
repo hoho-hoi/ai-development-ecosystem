@@ -297,21 +297,20 @@ OpenCode V2 は自身が ACP を話す（`opencode acp`）ので、アダプタ�
 
 ## Codex を ChatGPT プランで動かす
 
-ChatGPT（Plus・Pro など）のプランで Codex のセッションを動かせます。API キーは要りません。
+モデルにはいつも LLM ゲートウェイ（LiteLLM）を通って行きます。ChatGPT（Plus・Pro など）のプランで動かすときは、
+LiteLLM の `chatgpt/` 経路を使い、ログインは LiteLLM が持ちます（デバイスコードで1回ログインし、以後は LiteLLM が更新する）。
+agora 自身はログインを持ちません。こうすると、料金・記録・手順の表示が、どのハーネスでも1か所でそろいます。
 
-```sh
-npm install -g @openai/codex                     # ホストの Codex CLI（ログインに使う）
-agora codex-login --config agora.yaml            # ブラウザでログイン（--device-auth でデバイスコード）
-agora codex-login --status --config agora.yaml   # プランと有効期限の確認（トークンは表示しない）
-agora daemon --config agora.yaml
+```yaml
+# litellm.yaml
+model_list:
+  - model_name: "gpt-*"
+    litellm_params: {model: "chatgpt/gpt-*"}
+    model_info: {mode: responses}
 ```
 
-モジュールの起動条件は `{"harness": "codex", "version": "2.2.2", "model": "gpt-5.5", "login": "chatgpt"}` のようにします。
+モジュールの起動条件は `{"harness": "codex", "version": "2.13.0", "model": "gpt-6.2-sol", "effort": "medium"}` のようにします。
 
-- **ログインは場所が持つ**：`agora codex-login` は、ふだんの `~/.codex` とは別のディレクトリ（`codex_login_dir`、既定 `<state_dir>/codex-login`）にログインします。ChatGPT のリフレッシュトークンは1回しか使えず、2か所で更新するとログインが無効になるため、場所の外には出しません。
-- **セッションにはアクセス用の写しだけ**：`login: chatgpt` のセッションには、リフレッシュトークンを空にした `auth.json` を渡します。アクセストークンはログインからおよそ10日有効で、その間はセッションの中で更新は起きません。
-- **期限の確認**：アクセストークンの残りが30分より短いと、セッションを起動せずに失敗させます。眠ったセッションを起こすときにはトークンを入れ替えないので、長く眠ったセッションは期限切れで失敗しえます。そうなったら `agora codex-login` でログインし直してください。
-- **記録に残さない**：`auth.json` は実行履歴に回収しません。トークンの値は履歴に書く前に伏せます。
 - **承認なしで send を使える**：agora のツールには MCP の注釈（`send` は破壊的でない・外部に出ない）を付けています。Codex は注釈のない MCP ツールには毎回承認を求めるためです。`builtinTools: false` のモジュールは Codex を読み取り専用（`INITIAL_AGENT_MODE=read-only`）で動かし、ウェブ検索も切ります。
 - 使用量はそのアカウントのプランの上限に数えられます。
 
@@ -394,7 +393,6 @@ AGORA_TEST_DOCKER_IMAGE=$(docker inspect --format '{{.Id}}' agora-test-agent) py
 ## 未実装・未確認
 
 - **本物のハーネスでは未検証**：テストは偽の ACP エージェントで行っています。`claude-agent-acp` と `codex-acp` の版（Dockerfile の既定値）は公開情報から取ったもので、実機での確認が必要です。
-- **Codex の実機確認**：ChatGPT プランのログインの受け渡し、codex-acp 2.2.2 との組み合わせ、注釈による承認の省略は、偽の ACP エージェントと Codex のソースで確かめただけです。ログインの自動更新（期限前に場所が更新する仕組み）もまだなく、期限が近づいたら `agora codex-login` でログインし直します。
 - **Gemini**：未対応です（ハーネスとして選べません）。
 - **MCP Tasks**：`spawn` は Tasks 拡張ではなく、`wait` で起動完了まで待つか `status` で確認する方式です。
 - **外向き通信の制限**：`network.egress` は宣言だけです。実際に絞るには `network.proxy` にフィルタ付きプロキシを指定するか、`network.mode: none` にします。

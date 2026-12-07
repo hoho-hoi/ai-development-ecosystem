@@ -8,18 +8,15 @@ import asyncio
 import json
 import os
 import shutil
-import sys
 import tempfile
 import time
 import unittest
 from pathlib import Path
 
 from helpers import (
-    FAKE_REFRESH_TOKEN,
     NS,
     RunningBroker,
     git,
-    make_codex_login,
     make_repo,
 )
 
@@ -483,43 +480,20 @@ class ModuleRunTests(BrokerCase):
         self.assertEqual([m["reply_to"] for m in got], [quick["message_id"]])
 
 
-class CodexLoginTests(BrokerCase):
-    """runtime.login: chatgpt — sessions get an access-only copy of the
-    broker's plan login; the refresh token never leaves the broker."""
+class CodexSessionTests(BrokerCase):
+    """A Codex session gets its own config and no login: its model is reached
+    through the place's gateway."""
 
-    async def test_session_gets_access_only_copy(self):
-        st = await self.b.tool("spawn", module="codexplan", wait=True)
+    async def test_codex_session_config(self):
+        st = await self.b.tool("spawn", module="codexmod", wait=True)
         self.assertEqual(st["state"], "idle", st)
         _, r = await self.ask(st["id"], "CODEX_AUTH")
         seen = json.loads(r["body"])
-        self.assertTrue(seen["auth_file"])
-        self.assertTrue(seen["has_access_token"])
-        self.assertEqual(seen["refresh_token"], "")  # blanked
+        self.assertFalse(seen["auth_file"])
         self.assertIn('cli_auth_credentials_store = "file"', seen["config"])
         self.assertIn('web_search = "disabled"', seen["config"])
         self.assertEqual(seen["env"], {"NO_BROWSER": "1", "INITIAL_AGENT_MODE": "read-only"})
-        login = self.b.events(session=st["id"], kinds=["session.login"])[0]["payload"]
-        self.assertEqual((login["login"], login["plan"]), ("chatgpt", "plus"))
-        # the broker's own login is untouched
-        own = json.loads((self.b.cfg.codex_login_path / "auth.json").read_text())
-        self.assertEqual(own["tokens"]["refresh_token"], FAKE_REFRESH_TOKEN)
-
         await self.b.tool("terminate", session=st["id"])
-        everything = json.dumps(self.b.events())
-        self.assertNotIn(FAKE_REFRESH_TOKEN, everything)
-        self.assertNotIn(own["tokens"]["access_token"], everything)
-
-    async def test_session_refused_when_login_would_expire(self):
-        make_codex_login(self.b.cfg.codex_login_path, expires_in=600)  # 10 min left, run may take 5 min + margin
-        st = await self.b.tool("spawn", module="codexplan", wait=True)
-        self.assertEqual(st["state"], "failed", st)
-        self.assertIn("agora codex-login", st["end_reason"])
-
-    async def test_session_refused_without_login(self):
-        (self.b.cfg.codex_login_path / "auth.json").unlink()
-        st = await self.b.tool("spawn", module="codexplan", wait=True)
-        self.assertEqual(st["state"], "failed", st)
-        self.assertIn("no Codex login", st["end_reason"])
 
 
 class PolicyTests(BrokerCase):
@@ -589,7 +563,7 @@ class McpEndpointTests(BrokerCase):
                 res = await client.call_tool("list_modules", {})
                 mods = json.loads(res.content[0].text)["modules"]
                 self.assertEqual(
-                    sorted(m["id"] for m in mods), ["codexplan", "echo", "locked", "mod", "noload", "nomodel", "notools", "peer", "pickmodel"]
+                    sorted(m["id"] for m in mods), ["codexmod", "echo", "locked", "mod", "noload", "nomodel", "notools", "peer", "pickmodel"]
                 )
                 # annotations let harnesses call the messaging tools without asking
                 listed = {t.name: t.annotations for t in (await client.list_tools()).tools}

@@ -22,7 +22,7 @@ from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Any, Literal
 
-from pydantic import BaseModel, ConfigDict, Field, model_validator
+from pydantic import BaseModel, ConfigDict, model_validator
 
 from .modules import (
     AgoraExtension,
@@ -137,7 +137,6 @@ class Runtime:
     image: str | None  # a place-provided image; else the runner builds harness@version
     env: dict[str, str]  # literal values
     secret_env: dict[str, str]  # container variable -> host variable it is read from
-    login: str | None
     effort: str | None  # reasoning effort, in the harness's words; None: its default
     session_mode: str
     broker_tools: list[str]
@@ -194,7 +193,7 @@ class Spec:
             "source": self.source.model_dump(exclude_none=True),
             "runtime": {
                 "harness": rt.harness, "version": rt.version, "model": rt.model, "adapter": rt.adapter,
-                "image": rt.image, "env": rt.env, "secret_env": rt.secret_env, "login": rt.login, "effort": rt.effort,
+                "image": rt.image, "env": rt.env, "secret_env": rt.secret_env, "effort": rt.effort,
                 "sessionMode": rt.session_mode, "tools": rt.broker_tools, "builtinTools": rt.builtin_tools,
                 "option": rt.option_index,
             },
@@ -277,7 +276,6 @@ def resolve(
         image=override.image,
         env=literal,
         secret_env=secret_env,
-        login=opt.login,
         effort=opt.effort,
         session_mode=ext.session_mode,
         broker_tools=tools,

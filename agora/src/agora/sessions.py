@@ -72,11 +72,10 @@ from .harness import (
 )
 from .identity import OPERATOR, Key, message_bytes, session_id_for, split_address, verify
 from .jsonrpc import ConnectionClosed, RpcError
-from .logins import LoginError, load_chatgpt_login, write_access_only
 from .modules import ModuleCache
 from .gateway import HARNESS_ENV, Gateway, uses_gateway
 from .modules import check_relative
-from .spec import BROKER_TOOLS, Catalog, Spec, Workspace
+from .spec import Catalog, Spec, Workspace
 from .telemetry import Telemetry
 from .runner import RunHandle, Runner
 from .store import StateStore, now
@@ -649,7 +648,7 @@ class SessionManager:
                     shutil.copytree, definition.module.directory, bundle / "agora" / "module", symlinks=True
                 )
                 module_mcp = definition.module.mcp_servers(f"{agora_path}/module")
-            via_gateway = bool(self.gateway) and uses_gateway(spec.runtime.harness, spec.runtime.login)
+            via_gateway = bool(self.gateway) and uses_gateway(spec.runtime.harness)
             env = prepare_harness_config(
                 spec, bundle / "agora", agora_path, definition.instructions, definition.skill_dirs,
                 llm_url=self.gateway.session_url if via_gateway else None,
@@ -664,13 +663,6 @@ class SessionManager:
                     ignore=lambda d, names: [n for n in names if Path(d) == seed and n in fresh],
                 )
                 shutil.rmtree(seed, ignore_errors=True)
-            if spec.runtime.login == "chatgpt":
-                login = load_chatgpt_login(self.cfg.codex_login_path)
-                login.check_fresh()
-                for name, value in login.secrets.items():
-                    self.store.add_secret(name, value)
-                write_access_only(login, bundle / "agora" / "codex")
-                self.store.record("session.login", session_id=s.id, **login.summary())
             self.store.record("session.harness_env", session_id=s.id, env=env, secrets=spec.runtime.secret_env)
             for name, value in spec.runtime.secret_values().items():
                 self.store.add_secret(name, value)
@@ -700,10 +692,9 @@ class SessionManager:
                 return
             self._set_state(s, "idle", acp_session_id=s.acp_session_id)
             s.tasks.append(asyncio.create_task(self._worker(s)))
-        except (LoginError, BrokerError) as e:  # a condition to fix, not a bug
+        except BrokerError as e:  # a condition to fix, not a bug
             log.warning("launch of %s refused: %s", s.id, e)
-            stage = "login" if isinstance(e, LoginError) else "launch"
-            self.store.record("session.error", session_id=s.id, stage=stage, error=str(e))
+            self.store.record("session.error", session_id=s.id, stage="launch", error=str(e))
             await self._finalize(s, "failed", f"launch failed: {e}")
         except Exception as e:
             log.exception("launch of %s failed", s.id)

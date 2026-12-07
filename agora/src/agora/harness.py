@@ -13,7 +13,7 @@ import shutil
 from dataclasses import dataclass
 from pathlib import Path
 
-from .modules import ModuleCache, ResolvedModule
+from .modules import ResolvedModule
 from .spec import Spec
 
 
@@ -86,7 +86,7 @@ def prepare_harness_config(
             lines.append('web_search = "disabled"')
         if rt.effort:
             lines.append(f"model_reasoning_effort = {json.dumps(rt.effort)}")
-        if llm_url and rt.login != "chatgpt":
+        if llm_url:
             # The model through the gateway (Responses API), with this session's
             # key; the key stays out of the shell tool's environment.
             lines += [

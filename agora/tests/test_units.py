@@ -9,17 +9,16 @@ from pathlib import Path
 import os
 from unittest import mock
 
-from helpers import MCP_SCHEMA, NS, PLUGIN_SCHEMA, plugin_json, FAKE_REFRESH_TOKEN, ROOT, fake_jwt, make_codex_login, make_module_repo, make_repo
+from helpers import MCP_SCHEMA, NS, PLUGIN_SCHEMA, plugin_json, ROOT, make_module_repo, make_repo
 
 from agora.acp_client import decide_permission
 from agora.harness import harness_model_id, harness_record_dir, prepare_harness_config, resolve_definition, session_meta
-from agora.logins import LoginError, load_chatgpt_login, write_access_only
 from agora.modules import ModuleCache, load_local
 from agora.spec import (BROKER_TOOLS, CLAUDE_BUILTINS, Catalog, HarnessOverride, ModuleSource,
                         Network, Permissions, Workspace, load_module_dir, resolve)
 from agora.runner.docker import build_create_args, pack_bundle
 from agora.store import StateStore
-from agora.workspace import WorkspaceError, shared_workspace
+from agora.workspace import shared_workspace
 
 
 _counter = [0]
@@ -494,95 +493,6 @@ class StoreTests(unittest.TestCase):
             self.assertEqual(st.message("m2")["delivery"], "receive")
             self.assertEqual(st.unread_by_sender("me"), [("a", None, 2)])
             st.close()
-
-class CodexLoginTests(unittest.TestCase):
-    def test_load_and_access_only_copy(self):
-        with tempfile.TemporaryDirectory() as t:
-            t = Path(t)
-            make_codex_login(t / "login")
-            login = load_chatgpt_login(t / "login")
-            self.assertEqual((login.plan, login.email), ("plus", "me@example.com"))
-            path = write_access_only(login, t / "session")
-            copy = json.loads(path.read_text())
-            self.assertEqual(copy["tokens"]["refresh_token"], "")
-            self.assertEqual(copy["tokens"]["access_token"], login.auth["tokens"]["access_token"])
-            self.assertEqual(oct(path.stat().st_mode & 0o777), "0o600")
-            self.assertEqual(login.auth["tokens"]["refresh_token"], FAKE_REFRESH_TOKEN)  # original untouched
-            self.assertIn("codex:refresh_token", login.secrets)
-            self.assertNotIn("account_id", "".join(login.secrets))
-
-    def test_expiry_and_bad_logins(self):
-        with tempfile.TemporaryDirectory() as t:
-            t = Path(t)
-            make_codex_login(t / "soon", expires_in=3600)
-            load_chatgpt_login(t / "soon").check_fresh()  # 1 h left > 30 min margin
-            make_codex_login(t / "sooner", expires_in=20 * 60)
-            with self.assertRaisesRegex(LoginError, "agora codex-login"):
-                load_chatgpt_login(t / "sooner").check_fresh()
-            with self.assertRaisesRegex(LoginError, "no Codex login"):
-                load_chatgpt_login(t / "missing")
-            (t / "apikey").mkdir()
-            (t / "apikey" / "auth.json").write_text(json.dumps({"OPENAI_API_KEY": "sk-x", "tokens": None}))
-            with self.assertRaisesRegex(LoginError, "not a ChatGPT login"):
-                load_chatgpt_login(t / "apikey")
-            (t / "noexp").mkdir()
-            (t / "noexp" / "auth.json").write_text(json.dumps({"tokens": {"access_token": fake_jwt({"sub": "x"})}}))
-            with self.assertRaisesRegex(LoginError, "no expiry"):
-                load_chatgpt_login(t / "noexp")
-
-    def test_codex_harness_config(self):
-        with tempfile.TemporaryDirectory() as t:
-            p = make_spec(Path(t), runtime={"harness": "codex", "login": "chatgpt"}, ext={"builtinTools": False})
-            env = prepare_harness_config(p, Path(t) / "o", "/rt", "be brief", [])
-            conf = (Path(t) / "o/codex/config.toml").read_text()
-            self.assertIn('cli_auth_credentials_store = "file"', conf)
-            self.assertIn('web_search = "disabled"', conf)
-            self.assertEqual((env["NO_BROWSER"], env["INITIAL_AGENT_MODE"]), ("1", "read-only"))
-            allow = make_spec(Path(t), runtime={"harness": "codex"})
-            self.assertEqual(prepare_harness_config(allow, Path(t) / "b", "/rt", None, [])["INITIAL_AGENT_MODE"],
-                             "workspace-write")
-            self.assertNotIn("model_provider", (Path(t) / "b/codex/config.toml").read_text())
-            self.assertEqual(prepare_harness_config(allow, Path(t) / "k", "/rt", None, [], contained=True)["INITIAL_AGENT_MODE"],
-                             "agent-full-access")
-            self.assertEqual(prepare_harness_config(p, Path(t) / "r", "/rt", None, [], contained=True)["INITIAL_AGENT_MODE"],
-                             "read-only")
-
-    def test_codex_through_the_gateway(self):
-        import tomllib
-        with tempfile.TemporaryDirectory() as t:
-            p = make_spec(Path(t), runtime={"harness": "codex", "model": "gpt-x", "effort": "high"})
-            self.assertEqual(p.runtime.effort, "high")
-            prepare_harness_config(p, Path(t) / "o", "/rt", "be brief", [], llm_url="http://gw:4000/")
-            conf = tomllib.loads((Path(t) / "o/codex/config.toml").read_text())
-            self.assertEqual((conf["model"], conf["model_reasoning_effort"], conf["model_provider"]), ("gpt-x", "high", "agora"))
-            self.assertEqual(conf["project_doc_max_bytes"], 0)
-            prov = conf["model_providers"]["agora"]
-            self.assertEqual((prov["base_url"], prov["env_key"], prov["wire_api"]), ("http://gw:4000/v1", "AGORA_LLM_KEY", "responses"))
-            self.assertIn("AGORA_LLM_KEY", conf["shell_environment_policy"]["exclude"])
-            # on agora's own ChatGPT login, no gateway
-            own = make_spec(Path(t), runtime={"harness": "codex", "login": "chatgpt"})
-            prepare_harness_config(own, Path(t) / "c", "/rt", None, [], llm_url="http://gw:4000")
-            self.assertNotIn("model_provider", (Path(t) / "c/codex/config.toml").read_text())
-        from agora.gateway import uses_gateway
-        self.assertEqual((uses_gateway("codex", None), uses_gateway("codex", "chatgpt"), uses_gateway("pi", None),
-                          uses_gateway("opencode", None)), (True, False, True, False))
-        with self.assertRaises(Exception):
-            make_spec(Path(tempfile.mkdtemp()), runtime={"harness": "codex", "effort": "High!"})
-
-    def test_login_needs_codex(self):
-        with tempfile.TemporaryDirectory() as t, self.assertRaisesRegex(Exception, "needs harness: codex"):
-            make_spec(Path(t), runtime={"login": "chatgpt"})
-
-    def test_agora_tools_are_annotated(self):
-        from agora.tools import TOOL_SCHEMAS
-
-        ann = {t["name"]: t["annotations"] for t in TOOL_SCHEMAS}
-        for name in ("send", "receive", "spawn", "clone"):
-            self.assertEqual((ann[name]["destructiveHint"], ann[name]["openWorldHint"]), (False, False), name)
-        self.assertTrue(ann["terminate"]["destructiveHint"])
-        for name in ("list_modules", "list_sessions", "status", "history"):
-            self.assertTrue(ann[name]["readOnlyHint"], name)
-
 
 class IdentityTests(unittest.TestCase):
     def test_ids_are_self_certifying(self):

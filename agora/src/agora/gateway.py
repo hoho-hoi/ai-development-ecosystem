@@ -31,10 +31,10 @@ HARNESS_ENV = {
 }
 
 
-def uses_gateway(harness: str, login: str | None) -> bool:
-    """Whether a session of this harness reaches its model through the gateway.
-    A Codex session on agora's own ChatGPT login goes to OpenAI directly."""
-    return harness in HARNESS_ENV and not (harness == "codex" and login == "chatgpt")
+def uses_gateway(harness: str) -> bool:
+    """Whether a session of this harness reaches its model through the gateway:
+    every harness agora knows how to point at it."""
+    return harness in HARNESS_ENV
 
 
 class Gateway:

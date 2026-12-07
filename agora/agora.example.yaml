@@ -75,6 +75,3 @@ max_sessions: 8          # live managed sessions
 
 keep_bundles: false      # keep each session's prepared workspace after it ends
 
-# The broker's own ChatGPT plan login for Codex sessions (runtimes with login: chatgpt).
-# Create it with `agora codex-login --config agora.yaml`. Default: <state_dir>/codex-login
-# codex_login_dir: ~/.local/state/agora/codex-login

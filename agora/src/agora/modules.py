@@ -68,7 +68,6 @@ class RuntimeOption(_Closed):
     version: str
     model: str
     env: dict[str, str] = Field(default_factory=dict)
-    login: Literal["chatgpt"] | None = None  # Codex on agora's ChatGPT plan login
     # How hard the model thinks, in the harness's own words (Codex: low, medium,
     # high, xhigh, max). None: the harness's default.
     effort: str | None = Field(default=None, pattern=r"^[a-z]+$")
@@ -80,12 +79,6 @@ class RuntimeOption(_Closed):
             if not re.match(r"^[A-Za-z_][A-Za-z0-9_]*$", name):
                 raise ValueError(f"env name {name!r} must be an environment variable name")
         return v
-
-    @model_validator(mode="after")
-    def _login(self) -> "RuntimeOption":
-        if self.login == "chatgpt" and self.harness != "codex":
-            raise ValueError("login: chatgpt needs harness: codex")
-        return self
 
 
 class ModuleLimits(_Closed):
