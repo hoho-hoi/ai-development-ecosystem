@@ -46,6 +46,7 @@ class AcpClient:
         self._on_update = on_update
         self._on_permission = on_permission
         self._collect: dict[str, list[str]] = {}  # session id -> agent text of the running turn
+        self._final: dict[str, list[str]] = {}  # session id -> its text since the last tool call
         self._cancelled: set[str] = set()
         self.agent_info: dict[str, Any] = {}
         self.peer = JsonRpcPeer(
@@ -125,19 +126,23 @@ class AcpClient:
             params["_meta"] = meta
         await self.peer.request("session/load", params, timeout=timeout)
 
-    async def prompt(self, session_id: str, text: str, meta: dict[str, Any] | None = None) -> tuple[str, str]:
-        """Run one prompt turn. Returns (stopReason, the text the agent wrote).
+    async def prompt(self, session_id: str, text: str, meta: dict[str, Any] | None = None) -> tuple[str, str, str]:
+        """Run one prompt turn. Returns (stopReason, all the text the agent wrote,
+        its final answer: the text after its last tool call).
         `meta` goes in the request's _meta (e.g. the turn's traceparent)."""
         self._collect[session_id] = []
+        self._final[session_id] = []
         self._cancelled.discard(session_id)
         params: dict[str, Any] = {"sessionId": session_id, "prompt": [{"type": "text", "text": text}]}
         if meta:
             params["_meta"] = meta
         try:
             result = await self.peer.request("session/prompt", params)
-            return (result or {}).get("stopReason", "end_turn"), "".join(self._collect.get(session_id, []))
+            return ((result or {}).get("stopReason", "end_turn"), "".join(self._collect.get(session_id, [])),
+                    "".join(self._final.get(session_id, [])))
         finally:
             self._collect.pop(session_id, None)
+            self._final.pop(session_id, None)
 
     async def cancel(self, session_id: str) -> None:
         self._cancelled.add(session_id)
@@ -150,10 +155,14 @@ class AcpClient:
         if method != "session/update" or not isinstance(params, dict):
             return
         update = params.get("update") or {}
+        sid = params.get("sessionId")
         if update.get("sessionUpdate") == "agent_message_chunk":
             content = update.get("content") or {}
-            if content.get("type") == "text" and params.get("sessionId") in self._collect:
-                self._collect[params["sessionId"]].append(content.get("text", ""))
+            if content.get("type") == "text" and sid in self._collect:
+                self._collect[sid].append(content.get("text", ""))
+                self._final[sid].append(content.get("text", ""))
+        elif update.get("sessionUpdate") in ("tool_call", "tool_call_update") and sid in self._final:
+            self._final[sid] = []  # what came before a tool call was not the final answer
         if self._on_update:
             self._on_update(params)
 

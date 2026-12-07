@@ -75,7 +75,7 @@ class Session:
     ready: asyncio.Event = field(default_factory=asyncio.Event)
     finalized: asyncio.Event = field(default_factory=asyncio.Event)
     body_lock: asyncio.Lock = field(default_factory=asyncio.Lock)  # sleep and wake one at a time
-    last_text: str | None = None  # what the agent wrote in its last turn (delivered to no one)
+    last_text: str | None = None  # its last turn's final answer (sent to its caller)
     turns: int = 0
     cost_usd: float | None = None  # from the LLM gateway (refresh_cost)
     busy_seconds: float = 0.0  # time spent in turns (busy), not waiting

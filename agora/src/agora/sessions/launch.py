@@ -500,14 +500,14 @@ class Launching:
             # The turn's traceparent goes with the prompt, for the harness to send
             # with its LLM calls so that they nest under this turn.
             tp = self.telemetry.traceparent(s.id)
-            stop_reason, agent_text = await s.acp.prompt(s.acp_session_id, text, meta={"traceparent": tp} if tp else None)
+            stop_reason, agent_text, final = await s.acp.prompt(s.acp_session_id, text,
+                                                                meta={"traceparent": tp} if tp else None)
             self.telemetry.turn_end(s.id, agent_text, {"agora.stop_reason": stop_reason})
         except (ConnectionClosed, RpcError) as e:
             self.store.record("session.error", session_id=s.id, stage="prompt", error=repr(e))
             await self._finalize(s, "failed", f"prompt failed: {e}")
             return False
-        s.last_text = agent_text
-        # What the agent wrote is recorded only; it reaches no one.
+        s.last_text = final
         self.store.record(
             "turn.end",
             session_id=s.id,
@@ -519,6 +519,19 @@ class Launching:
         if not s.live:
             return False
         self._set_state(s, "idle")
+        await self._send_final(s, msg, final)
         return True
+
+    async def _send_final(self, s: Session, msg: dict[str, Any], final: str) -> None:
+        """The turn's final answer (its text after the last tool call) goes to the
+        session's caller, as a message from the session. Nothing when it is empty.
+        Always upwards, so two sessions never answer each other's answers forever."""
+        if not final.strip() or not s.parent_id:
+            return
+        from_caller = (msg.get("from_id") or msg.get("from") or "").split("@")[0] == s.parent_id.split("@")[0]
+        try:
+            await self.send(s, s.parent_id, final.strip(), reply_to=msg["id"] if from_caller else None)
+        except Exception as e:  # the caller may be gone; the answer stays in the record (turn.end)
+            self.store.record("session.error", session_id=s.id, stage="final", error=repr(e))
 
     # --- mail -------------------------------------------------------------------

@@ -140,17 +140,34 @@ class LifecycleTests(BrokerCase):
         token = self.b.broker.manager.sessions[st["id"]].token
         self.assertEqual(servers[0]["headers"], [{"name": "Authorization", "value": f"Bearer {token}"}])
 
-    async def test_final_text_reaches_no_one(self):
+    async def test_final_answer_goes_to_the_caller(self):
         st = await self.b.tool("spawn", module="echo", wait=True)
         sent = await self.b.tool("send", to=st["id"], body="FINAL_ONLY")
+        r = await self.b.tool("receive", **{"from": st["id"], "wait": 20})
+        self.assertEqual([m["body"] for m in r["messages"]], ["this final text goes to the caller"])
+        self.assertEqual(r["messages"][0]["reply_to"], sent["message_id"])  # it answers the caller's message
+        self.assertEqual(await self.turn_text(st["id"], sent["message_id"]), "this final text goes to the caller")
+        self.assertEqual((await self.b.tool("receive"))["messages"], [])  # once
+
+    async def test_no_final_answer_sends_nothing(self):
+        st = await self.b.tool("spawn", module="echo", wait=True)
+        await self.b.tool("send", to=st["id"], body="SILENT")
         t0 = time.monotonic()
         r = await self.b.tool("receive", **{"from": st["id"], "wait": 20})
         self.assertEqual(r["messages"], [])
         self.assertTrue(r["from_quiet"], r)  # it went quiet: no need to wait the full 20 s
         self.assertEqual(r["from_state"], "idle")
         self.assertLess(time.monotonic() - t0, 10)
-        self.assertEqual(await self.turn_text(st["id"], sent["message_id"]), "this final text goes to no one")
-        self.assertEqual((await self.b.tool("receive"))["messages"], [])
+
+    async def test_a_sent_reply_is_not_sent_twice(self):
+        st = await self.b.tool("spawn", module="echo", wait=True)
+        _, r = await self.ask(st["id"], "hello")
+        self.assertEqual(r["body"], "echo: hello")
+        for _ in range(20):
+            if (await self.b.tool("status", session=st["id"]))["state"] == "idle":
+                break
+            await asyncio.sleep(0.2)
+        self.assertEqual((await self.b.tool("receive", **{"from": st["id"]}))["messages"], [])
 
     async def test_quiet_when_the_other_side_fails(self):
         st = await self.b.tool("spawn", module="echo", wait=True)
@@ -347,9 +364,11 @@ class ModuleRunTests(BrokerCase):
         st = await self.b.tool("spawn", module="notools", wait=True)
         sent = await self.b.tool("send", to=st["id"], body="MCP")
         r = await self.b.tool("receive", **{"from": st["id"], "wait": 20})
-        self.assertEqual((r["messages"], r["from_quiet"]), ([], True))  # it cannot answer at all
+        # it cannot send, but its final answer still reaches its caller
+        self.assertEqual(len(r["messages"]), 1, r)
+        self.assertEqual(r["messages"][0]["body"], await self.turn_text(st["id"], sent["message_id"]))
         # no bridge: only the module's own MCP server
-        servers = json.loads(await self.turn_text(st["id"], sent["message_id"]))
+        servers = json.loads(r["messages"][0]["body"])
         self.assertEqual([m["name"] for m in servers], ["tool"])
 
     async def test_repo_module_pinned_by_commit(self):

@@ -95,7 +95,7 @@ class TwoPlaces(unittest.IsolatedAsyncioTestCase):
             return res
 
         fed.post = answer_lost_once
-        sent = await self.pc1.tool("send", to=st["address"], body="FINAL_ONLY")
+        sent = await self.pc1.tool("send", to=st["address"], body="SILENT")
         self.assertEqual(sent["to"], st["address"])  # the sender just sees it arrive
         self.assertEqual([d.get("duplicate", False) for d in delivered], [False, True])
         arrived = self.pc2.events(kinds=["message.arrive"])
@@ -114,7 +114,7 @@ class TwoPlaces(unittest.IsolatedAsyncioTestCase):
 
     async def test_receive_from_someone_elsewhere_sees_them_go_quiet(self):
         st = await self.pc1.tool("spawn", module="echo", place="pc2")
-        sent = await self.pc1.tool("send", to=st["address"], body="FINAL_ONLY")
+        sent = await self.pc1.tool("send", to=st["address"], body="SILENT")
         t0 = time.monotonic()
         r = await self.pc1.tool("receive", **{"from": st["address"], "wait": 30})
         self.assertLess(time.monotonic() - t0, 15)

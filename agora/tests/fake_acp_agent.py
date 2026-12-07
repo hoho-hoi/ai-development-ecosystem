@@ -29,7 +29,7 @@ The reply is "echo: <body>", except for these bodies:
     WRITE <path> <text>
                        write a file in the workspace
     READ <path>        reply with a workspace file's content (null if missing)
-    FINAL_ONLY         write a final text but send nothing
+    FINAL_ONLY         write a final answer (agora sends it to the caller), send nothing
     SILENT             write nothing and send nothing
     CRASH              exit with code 3
 Every prompt is appended to a transcript under $CLAUDE_CONFIG_DIR (or
@@ -259,18 +259,25 @@ def handle_prompt(rid, params):
         reply = json.dumps(f.read_text() if f.is_file() else None)
     elif body.startswith("echo: "):
         reply, send_reply = "heard: " + body, False
+    elif body.startswith("heard: "):  # a final answer coming back up: answer nothing
+        reply, send_reply = "", False
     elif body == "FINAL_ONLY":
-        reply, send_reply = "this final text goes to no one", False
+        reply, send_reply = "this final text goes to the caller", False
     elif body == "SILENT":
         reply, send_reply = "", False
     elif body == "CRASH":
         sys.exit(3)
     else:
         reply = "echo: " + body
+    sent = None
     if send_reply and meta.get("message_id"):
-        call_tool("send", {"reply_to": meta["message_id"], "body": reply})
-    if reply:
-        for part in (reply[: len(reply) // 2], reply[len(reply) // 2 :]):
+        sent = call_tool("send", {"reply_to": meta["message_id"], "body": reply})
+    if isinstance(sent, dict) and not sent.get("error") and not sent.get("rpc_error") and not sent.get("isError"):
+        reply_final = ""  # sent already: the final answer stays empty, as the instructions ask
+    else:
+        reply_final = reply  # nothing could be sent: the final answer carries it
+    if reply_final:
+        for part in (reply_final[: len(reply_final) // 2], reply_final[len(reply_final) // 2 :]):
             chunk(sid, part)
     transcript({"session": sid, "reply": reply})
     write({"jsonrpc": "2.0", "id": rid, "result": {"stopReason": "end_turn"}})
