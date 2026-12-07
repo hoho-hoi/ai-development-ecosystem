@@ -38,10 +38,14 @@ def prepare_harness_config(
     runtime_dir: str,
     instructions: str | None,
     skill_dirs: list[Path],
+    llm_url: str | None = None,
+    contained: bool = False,
 ) -> dict[str, str]:
     """Write the harness config under host_dir and return the env vars that
     point the harness at it. `instructions` and `skill_dirs` come from the
-    module."""
+    module; `llm_url` is the LLM gateway when the session reaches its model
+    through it; `contained` says the runner already isolates the session (a
+    container), so a harness's own sandbox is not needed."""
     rt = spec.runtime
     env: dict[str, str] = {"AGORA_MODEL": rt.model}
 
@@ -80,11 +84,29 @@ def prepare_harness_config(
         ]
         if rt.permissions.mode == "deny":
             lines.append('web_search = "disabled"')
+        if rt.effort:
+            lines.append(f"model_reasoning_effort = {json.dumps(rt.effort)}")
+        if llm_url and rt.login != "chatgpt":
+            # The model through the gateway (Responses API), with this session's
+            # key; the key stays out of the shell tool's environment.
+            lines += [
+                'model_provider = "agora"',
+                "",
+                "[model_providers.agora]",
+                'name = "agora LLM gateway"',
+                f"base_url = {json.dumps(llm_url.rstrip('/') + '/v1')}",
+                'env_key = "AGORA_LLM_KEY"',
+                'wire_api = "responses"',
+                "",
+                "[shell_environment_policy]",
+                'exclude = ["AGORA_LLM_KEY", "AGORA_LLM_URL"]',
+            ]
         if instructions is not None:
             (d / "AGENTS.md").write_text(instructions, encoding="utf-8")  # $CODEX_HOME/AGENTS.md
         # No AGENTS.md from the workspace (project docs); the module's own,
         # above, is read from CODEX_HOME and is not a project doc.
-        lines.append("project_doc_max_bytes = 0")
+        tables = lines.index("[model_providers.agora]") - 1 if "[model_providers.agora]" in lines else len(lines)
+        lines.insert(tables, "project_doc_max_bytes = 0")
         _copy_skills(skill_dirs, d / "skills")
         (d / "config.toml").write_text("\n".join(lines) + "\n", encoding="utf-8")
         env["CODEX_HOME"] = f"{runtime_dir}/codex"
@@ -92,7 +114,13 @@ def prepare_harness_config(
         # (read-only without built-in tools, workspace writes otherwise), not to
         # Codex's own auto reviewer.
         env["NO_BROWSER"] = "1"
-        env["INITIAL_AGENT_MODE"] = "read-only" if rt.permissions.mode == "deny" else "workspace-write"
+        # In agora's container Codex's own sandbox cannot start (bubblewrap makes no
+        # namespaces there) and the container already bounds what it reaches: full
+        # access inside it. Run directly on a machine (local runner), Codex sandboxes.
+        if rt.permissions.mode == "deny":
+            env["INITIAL_AGENT_MODE"] = "read-only"
+        else:
+            env["INITIAL_AGENT_MODE"] = "agent-full-access" if contained else "workspace-write"
     elif rt.harness == "opencode":
         # OpenCode V2 (`opencode acp`). The whole config comes from the module:
         # one agent built from the module's instructions, the module's skills,

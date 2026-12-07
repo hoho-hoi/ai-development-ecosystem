@@ -25,7 +25,16 @@ HARNESS_ENV = {
     "claude-code": ("ANTHROPIC_BASE_URL", "ANTHROPIC_API_KEY"),
     # agora-pi reads both and keeps the key out of pi's tools' environment.
     "pi": ("AGORA_LLM_URL", "AGORA_LLM_KEY"),
+    # Codex: a model provider in its config.toml (prepare_harness_config) reads
+    # the key from AGORA_LLM_KEY; its shell tool does not get it.
+    "codex": ("AGORA_LLM_URL", "AGORA_LLM_KEY"),
 }
+
+
+def uses_gateway(harness: str, login: str | None) -> bool:
+    """Whether a session of this harness reaches its model through the gateway.
+    A Codex session on agora's own ChatGPT login goes to OpenAI directly."""
+    return harness in HARNESS_ENV and not (harness == "codex" and login == "chatgpt")
 
 
 class Gateway:

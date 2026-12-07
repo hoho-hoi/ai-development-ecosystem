@@ -37,6 +37,18 @@ v0.6 からは、セッションを「人」、マシンごとのデーモンを
 - **履歴の閲覧権限**：v0.6 から誰でも誰の履歴でも読める（考えは開かれている）。v0.5 までは、セッションが読めるのは自分・自分が起動したセッション・参加したスレッドだけだった。
 - **待ち受け先**：docker ランナーでは、場所は 127.0.0.1 と `hb-net` のゲートウェイ IP の両方で待ち受ける。別のマシンから届かせるには `listen_host` を開ける。
 
+## v0.30.0（2026-12-07）：Codex を LLM ゲートウェイ経由で動かす（ChatGPT のプラン）、effort
+
+ユーザーの依頼：API の従量課金をやめてサブスクで動かしたい。Claude のサブスクは、agora がログインを仲介する形になるため使わない（v0.9.0 の規約の確認）。ChatGPT のプランを LiteLLM の `chatgpt/` 経路（ログインは LiteLLM が 1 つ持つ、デバイス認証）で使い、ハーネスは Codex にする（「ごめんやっぱpiじゃなくていいや。codexにして。」）。
+
+- **Codex をゲートウェイ経由に**：`gateway.HARNESS_ENV["codex"]`。Codex の `config.toml` に `model_provider = "agora"`（`base_url` = ゲートウェイの `/v1`、`env_key = "AGORA_LLM_KEY"`、`wire_api = "responses"`）を書き、`shell_environment_policy.exclude` で鍵をシェルのツールに渡さない。`runtime.login: chatgpt`（agora 自身の ChatGPT ログイン）のときはゲートウェイを通さない（`gateway.uses_gateway`）。
+- **effort**：モジュールの runtimes の項目に `effort`（ハーネスの言葉。Codex は low・medium・high・xhigh・max）。Codex は `model_reasoning_effort` に書く。pi では今は使わない。
+- **コンテナの中では Codex のサンドボックスを使わない**：bubblewrap はコンテナで名前空間を作れず、コマンドが毎回失敗して権限昇格を求めていた。コンテナ自体が境界なので、Docker ランナー（`Runner.contained`）では `INITIAL_AGENT_MODE=agent-full-access`。ローカルランナーでは従来どおり `workspace-write`。`permissions.mode: deny` は `read-only`。
+- `images/codex/Dockerfile` の codex-acp の既定を 2.13.0 にした（gpt-6.2 の情報を持つ Codex）。
+- ゲートウェイの記録：Codex は呼び出しにターンの traceparent を付けられないので、LLM の span はターンの trace の下に入らない。viewer は鍵の別名（`agora-<セッション id>`）で探す。
+- 確かめたこと：generalist（gpt-6.2-sol）で ls と uname を実行して返事（2 回目はサンドボックスのエラーなし）。LiteLLM の記録は費用 0、鍵の別名つき。
+- テスト：108 件中、既知の `mcp` 未導入の 1 件を除いて通る。
+
 ## v0.29.1（2026-12-07）：Windows で local runner を動かす、span に場所を書く
 
 - local runner が Windows でモジュールを起動できなかった。子プロセスに渡す環境変数が PATH などだけで、`SYSTEMROOT` がないと node が暗号の初期化で止まる。Windows では `SYSTEMROOT`・`WINDIR`・`COMSPEC`・`PATHEXT` などを渡すようにした。Windows（場所 magnate2022、uv で入れた agora、npm で入れた pi）で、モジュールを起動して返事を受け取るまで確かめた。ユーザー：「いれてよい」。

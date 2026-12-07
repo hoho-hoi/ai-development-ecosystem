@@ -145,6 +145,7 @@ def pack_bundle(bundle: Path, dest: Path) -> None:
 
 class DockerRunner(Runner):
     name = "docker"
+    contained = True
     can_resume = True
 
     def __init__(

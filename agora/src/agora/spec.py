@@ -138,6 +138,7 @@ class Runtime:
     env: dict[str, str]  # literal values
     secret_env: dict[str, str]  # container variable -> host variable it is read from
     login: str | None
+    effort: str | None  # reasoning effort, in the harness's words; None: its default
     session_mode: str
     broker_tools: list[str]
     builtin_tools: bool
@@ -193,7 +194,7 @@ class Spec:
             "source": self.source.model_dump(exclude_none=True),
             "runtime": {
                 "harness": rt.harness, "version": rt.version, "model": rt.model, "adapter": rt.adapter,
-                "image": rt.image, "env": rt.env, "secret_env": rt.secret_env, "login": rt.login,
+                "image": rt.image, "env": rt.env, "secret_env": rt.secret_env, "login": rt.login, "effort": rt.effort,
                 "sessionMode": rt.session_mode, "tools": rt.broker_tools, "builtinTools": rt.builtin_tools,
                 "option": rt.option_index,
             },
@@ -277,6 +278,7 @@ def resolve(
         env=literal,
         secret_env=secret_env,
         login=opt.login,
+        effort=opt.effort,
         session_mode=ext.session_mode,
         broker_tools=tools,
         builtin_tools=builtin,

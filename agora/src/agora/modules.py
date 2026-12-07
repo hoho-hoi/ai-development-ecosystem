@@ -69,6 +69,9 @@ class RuntimeOption(_Closed):
     model: str
     env: dict[str, str] = Field(default_factory=dict)
     login: Literal["chatgpt"] | None = None  # Codex on agora's ChatGPT plan login
+    # How hard the model thinks, in the harness's own words (Codex: low, medium,
+    # high, xhigh, max). None: the harness's default.
+    effort: str | None = Field(default=None, pattern=r"^[a-z]+$")
 
     @field_validator("env")
     @classmethod

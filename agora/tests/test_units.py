@@ -541,6 +541,33 @@ class CodexLoginTests(unittest.TestCase):
             allow = make_spec(Path(t), runtime={"harness": "codex"})
             self.assertEqual(prepare_harness_config(allow, Path(t) / "b", "/rt", None, [])["INITIAL_AGENT_MODE"],
                              "workspace-write")
+            self.assertNotIn("model_provider", (Path(t) / "b/codex/config.toml").read_text())
+            self.assertEqual(prepare_harness_config(allow, Path(t) / "k", "/rt", None, [], contained=True)["INITIAL_AGENT_MODE"],
+                             "agent-full-access")
+            self.assertEqual(prepare_harness_config(p, Path(t) / "r", "/rt", None, [], contained=True)["INITIAL_AGENT_MODE"],
+                             "read-only")
+
+    def test_codex_through_the_gateway(self):
+        import tomllib
+        with tempfile.TemporaryDirectory() as t:
+            p = make_spec(Path(t), runtime={"harness": "codex", "model": "gpt-x", "effort": "high"})
+            self.assertEqual(p.runtime.effort, "high")
+            prepare_harness_config(p, Path(t) / "o", "/rt", "be brief", [], llm_url="http://gw:4000/")
+            conf = tomllib.loads((Path(t) / "o/codex/config.toml").read_text())
+            self.assertEqual((conf["model"], conf["model_reasoning_effort"], conf["model_provider"]), ("gpt-x", "high", "agora"))
+            self.assertEqual(conf["project_doc_max_bytes"], 0)
+            prov = conf["model_providers"]["agora"]
+            self.assertEqual((prov["base_url"], prov["env_key"], prov["wire_api"]), ("http://gw:4000/v1", "AGORA_LLM_KEY", "responses"))
+            self.assertIn("AGORA_LLM_KEY", conf["shell_environment_policy"]["exclude"])
+            # on agora's own ChatGPT login, no gateway
+            own = make_spec(Path(t), runtime={"harness": "codex", "login": "chatgpt"})
+            prepare_harness_config(own, Path(t) / "c", "/rt", None, [], llm_url="http://gw:4000")
+            self.assertNotIn("model_provider", (Path(t) / "c/codex/config.toml").read_text())
+        from agora.gateway import uses_gateway
+        self.assertEqual((uses_gateway("codex", None), uses_gateway("codex", "chatgpt"), uses_gateway("pi", None),
+                          uses_gateway("opencode", None)), (True, False, True, False))
+        with self.assertRaises(Exception):
+            make_spec(Path(tempfile.mkdtemp()), runtime={"harness": "codex", "effort": "High!"})
 
     def test_login_needs_codex(self):
         with tempfile.TemporaryDirectory() as t, self.assertRaisesRegex(Exception, "needs harness: codex"):

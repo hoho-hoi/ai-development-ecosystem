@@ -74,7 +74,7 @@ from .identity import OPERATOR, Key, message_bytes, session_id_for, split_addres
 from .jsonrpc import ConnectionClosed, RpcError
 from .logins import LoginError, load_chatgpt_login, write_access_only
 from .modules import ModuleCache
-from .gateway import HARNESS_ENV, Gateway
+from .gateway import HARNESS_ENV, Gateway, uses_gateway
 from .modules import check_relative
 from .spec import BROKER_TOOLS, Catalog, Spec, Workspace
 from .telemetry import Telemetry
@@ -649,8 +649,11 @@ class SessionManager:
                     shutil.copytree, definition.module.directory, bundle / "agora" / "module", symlinks=True
                 )
                 module_mcp = definition.module.mcp_servers(f"{agora_path}/module")
+            via_gateway = bool(self.gateway) and uses_gateway(spec.runtime.harness, spec.runtime.login)
             env = prepare_harness_config(
-                spec, bundle / "agora", agora_path, definition.instructions, definition.skill_dirs
+                spec, bundle / "agora", agora_path, definition.instructions, definition.skill_dirs,
+                llm_url=self.gateway.session_url if via_gateway else None,
+                contained=getattr(self.runner, "contained", False),
             )
             if seed is not None and seed.exists():
                 # The source's records, but this body's own config (instructions, settings, skills).
@@ -675,7 +678,7 @@ class SessionManager:
                 return
             self._set_state(s, "starting")
             extra_secrets: dict[str, str] = {}
-            if self.gateway and spec.runtime.harness in HARNESS_ENV:
+            if via_gateway:
                 url_var, key_var = HARNESS_ENV[spec.runtime.harness]
                 meta = {"agora_session": self.address(s), "module": spec.id, "module_version": spec.version,
                         "fingerprint": spec.fingerprint, "place": self.place}
@@ -686,7 +689,7 @@ class SessionManager:
                 self.store.record("session.llm_key", session_id=s.id, gateway=self.gateway.session_url, metadata=meta)
             if spec.network.proxy:  # the place and the gateway are reached directly, not through the proxy
                 direct = ["host.docker.internal", urllib.parse.urlsplit(self.runner.broker_url).hostname or ""]
-                if self.gateway and spec.runtime.harness in HARNESS_ENV:
+                if via_gateway:
                     direct.append(urllib.parse.urlsplit(self.gateway.session_url).hostname or "")
                 env["NO_PROXY"] = env["no_proxy"] = ",".join(h for h in direct if h)
             s.handle = await self.runner.start(s.id, spec, bundle, env, stderr_path, secrets=extra_secrets)

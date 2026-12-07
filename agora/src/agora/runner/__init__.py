@@ -41,6 +41,7 @@ class RunHandle:
 
 
 class Runner(abc.ABC):
+    contained = False  # whether each session runs isolated (a container), with only what it is given
     name: str = "runner"
     broker_url: str = ""
     can_resume: bool = False  # a stopped body can be started again (resume)
