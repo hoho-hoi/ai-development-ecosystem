@@ -50,8 +50,12 @@ TOOL_SCHEMAS: list[dict[str, Any]] = [
     },
     {
         "name": "list_modules",
-        "description": "List the modules sessions can be started from at a place (id, description, version, the runtimes they run on), and the other places this one knows.",
-        "inputSchema": {"type": "object", "properties": {"place": {**S, "description": "Place to ask (default: here)"}}},
+        "description": "List the modules sessions can be started from at a place (id, description, version, the runtimes they run on), and the other places this one knows. With module: that module's whole definition and whom it may spawn.",
+        "inputSchema": {"type": "object", "properties": {
+            "place": {**S, "description": "Place to ask (default: here)"},
+            "module": {**S, "description": "Describe this module in full instead of listing"},
+            "read": {"type": "array", "items": S, "description": "With module: paths in its repository (from the root) whose text to return"},
+        }},
     },
     {
         "name": "spawn",

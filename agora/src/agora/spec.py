@@ -19,7 +19,7 @@ import json
 import os
 import re
 from dataclasses import dataclass, field
-from pathlib import Path
+from pathlib import Path, PurePosixPath
 from typing import Any, Literal
 
 from pydantic import BaseModel, ConfigDict, model_validator
@@ -205,6 +205,77 @@ class Spec:
         }
 
 
+def may_spawn(role: str, spawnable_by: list[str]) -> bool:
+    """Whether a caller counting as `role` (operator, external or a module id)
+    may start a module whose plugin.json says spawnableBy."""
+    return role == "operator" or "*" in spawnable_by or role in spawnable_by
+
+
+MAX_READ_BYTES = 256 * 1024
+
+
+def _repo_root(mod: ResolvedModule) -> Path:
+    """The root of the repository (or local directory) the module was loaded from."""
+    rel = PurePosixPath(str(mod.source.get("path") or "."))
+    d = mod.directory
+    for _ in rel.parts:
+        d = d.parent
+    return d
+
+
+def _skill_description(skill_md: Path) -> str:
+    lines = skill_md.read_text(encoding="utf-8").splitlines()
+    if not lines or lines[0].strip() != "---":
+        return ""
+    for line in lines[1:]:
+        if line.strip() == "---":
+            break
+        key, _, value = line.partition(":")
+        if key.strip() == "description":
+            return value.strip().strip("'\"")
+    return ""
+
+
+def describe(mod: ResolvedModule, source: ModuleSource, others: dict[str, ResolvedModule],
+             read: list[str] | None = None) -> dict[str, Any]:
+    """What list_modules(module=...) returns: the card, the module's whole
+    definition, whom it may spawn (by the same rule spawn uses), and the text
+    of files of its repository at the registered version."""
+    ext = mod.plugin.agora
+    out = card(mod, source)
+    out.update({
+        "runtimes": [{"harness": r.harness, "version": r.version, "model": r.model, "effort": r.effort}
+                     for r in ext.runtimes],
+        "tools": list(ext.tools),
+        "builtinTools": ext.builtin_tools,
+        "sessionMode": ext.session_mode,
+        "limits": {"maxConcurrent": ext.limits.max_concurrent},
+        "spawnableBy": list(ext.spawnable_by),
+        "canSpawn": sorted(n for n, m in others.items()
+                           if "spawn" in ext.tools and may_spawn(mod.plugin.name, list(m.plugin.agora.spawnable_by))),
+        "skills": [{"name": d.name, "description": _skill_description(d / "SKILL.md")} for d in mod.skill_dirs()],
+        "files": sorted(mod.files),
+    })
+    if read:
+        root = _repo_root(mod).resolve()
+        texts: dict[str, Any] = {}
+        for rel in read:
+            try:
+                check_relative(rel, "read")
+                p = (root / rel).resolve()
+                if not p.is_relative_to(root):
+                    raise ValueError("outside the repository")
+                if not p.is_file():
+                    raise ValueError("no such file")
+                if p.stat().st_size > MAX_READ_BYTES:
+                    raise ValueError(f"larger than {MAX_READ_BYTES} bytes")
+                texts[rel] = p.read_text(encoding="utf-8")
+            except (ValueError, UnicodeDecodeError) as e:
+                texts[rel] = {"error": str(e)}
+        out["read"] = texts
+    return out
+
+
 def card(mod: ResolvedModule | None, source: ModuleSource, error: str | None = None) -> dict[str, Any]:
     """What list_modules returns for a module (Agent Card-like fields)."""
     if mod is None:
@@ -337,6 +408,14 @@ class Catalog:
     def cards(self) -> tuple[list[dict[str, Any]], dict[str, str]]:
         found, errors = self._load_all(fetch=True)
         return [card(mod, src) for src, mod in found.values()], errors
+
+    def describe(self, name: str, read: list[str] | None = None) -> dict[str, Any]:
+        found, errors = self._load_all(fetch=True)
+        if name not in found:
+            hint = f" (load errors: {errors})" if errors else ""
+            raise KeyError(f"unknown module {name!r}{hint}")
+        src, mod = found[name]
+        return describe(mod, src, {n: m for n, (_, m) in found.items()}, read)
 
     def names(self) -> list[str]:
         return list(self._load_all(fetch=True)[0])

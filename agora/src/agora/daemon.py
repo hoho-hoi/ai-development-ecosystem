@@ -51,7 +51,7 @@ log = logging.getLogger(__name__)
 # tool name → (allowed argument names, required argument names)
 TOOLS: dict[str, tuple[set[str], set[str]]] = {
     "whoami": (set(), set()),
-    "list_modules": ({"place"}, set()),
+    "list_modules": ({"place", "module", "read"}, set()),
     "spawn": ({"module", "task", "workspace", "module_ref", "module_path", "module_workspace_path", "name", "wait",
                "wait_timeout", "place"}, set()),
     "clone": ({"session", "name", "wait", "wait_timeout"}, {"session"}),
@@ -183,6 +183,17 @@ class Broker:
             return await m.forward(caller, place, tool, args, timeout=wait + 120)
         if tool == "whoami":
             return {**m.summary(caller), "public_key": caller.key.public_hex if caller.key else None}
+        if tool == "list_modules" and args.get("module"):
+            read = args.get("read") or []
+            if not isinstance(read, list) or not all(isinstance(x, str) for x in read):
+                raise BrokerError("read must be a list of paths")
+            try:
+                d = await asyncio.to_thread(self.catalog.describe, str(args["module"]), read)
+            except KeyError as e:
+                raise NotFound(str(e.args[0])) from None
+            r = (await asyncio.to_thread(m.cost_record)).get(d["id"])
+            d["cost_record"] = {"this_version": r["versions"].get(d.get("version")), "all_versions": r["all"]} if r else None
+            return {"place": m.place, "module": d}
         if tool == "list_modules":
             cards, errors = await asyncio.to_thread(self.catalog.cards)
             record = await asyncio.to_thread(m.cost_record)

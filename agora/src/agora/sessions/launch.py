@@ -19,6 +19,7 @@ from ..harness import prepare_harness_config
 from ..harness import resolve_definition
 from ..harness import session_meta
 from ..jsonrpc import ConnectionClosed
+from ..spec import may_spawn
 from ..jsonrpc import RpcError
 from ..gateway import HARNESS_ENV
 from ..gateway import uses_gateway
@@ -38,11 +39,9 @@ class Launching:
     """Part of SessionManager: how a person is born and lives."""
 
     def _check_spawn_policy(self, caller: Session, spec: Spec) -> None:
-        if caller.kind == "operator":
-            return
         allowed = spec.spawnable_by
         who = self.role(caller)
-        if "*" not in allowed and who not in allowed:
+        if not may_spawn(who, allowed):
             raise Forbidden(f"{caller.name} ({who}) may not spawn spec {spec.id!r}; spawnableBy={allowed}")
 
     def _check_capacity(self, spec: Spec) -> None:

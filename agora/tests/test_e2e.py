@@ -536,6 +536,21 @@ class PolicyTests(BrokerCase):
             self.assertEqual(child["depth"], depth)
             token = self.b.broker.manager.sessions[child["id"]].token
 
+    async def test_describe_module(self):
+        # the whole definition, whom it may spawn by the rule spawn uses, and files of its repository
+        d = (await self.b.tool("list_modules", module="echo"))["module"]
+        self.assertEqual(d["spawnableBy"], ["external", "echo"])
+        self.assertIn("maxConcurrent", d["limits"])
+        self.assertIn("echo", d["canSpawn"])  # echo may start itself
+        self.assertNotIn("locked", d["canSpawn"])  # only reviewer may start locked
+        self.assertIn("cost_record", d)
+        peer = (await self.b.tool("list_modules", module="peer", read=["agent/plugin.json", "../x", "nope"]))["module"]
+        self.assertIn('"name"', peer["read"]["agent/plugin.json"])  # another directory of the same repository
+        self.assertIn("error", peer["read"]["../x"])
+        self.assertIn("error", peer["read"]["nope"])
+        code, _ = await self.b.call("list_modules", {"module": "nope"})
+        self.assertEqual(code, 404)
+
     async def test_only_spawner_or_operator_terminates(self):
         a = await self.register("a")
         other = await self.register("b")
