@@ -46,6 +46,8 @@ python3 -m venv .venv && .venv/bin/pip install -e .
 .venv/bin/python -W ignore -m unittest discover -s tests
 ```
 
+モジュールは `deploy.sh <リポジトリ> <ブランチ> <パス> <置き場所>` で置く（`VERSION` は最後に書く）。動かしたまま置き換えてよい。
+
 設定は `examples/agora.yaml` を参照。状態は `~/.agora`（`state_dir`）に置く：`history/`（SQLite）、`sessions/`（ハーネスの HOME）、`workspaces/<module>-<session>`（既定の作業場所）。
 
 ## viewer
@@ -79,7 +81,7 @@ python3 -m venv .venv && .venv/bin/pip install -e .
 
 ## まだ無いもの
 
-- main の更新からモジュールを置く CD
+- main が進んだら `deploy.sh` を動かす CD
 - 改善が本当に良くなったかの確認（見本の改善役は、評価せずに main へ push する）
 - 同時に動かす数の上限、ハーネスの組み込みツールを切る設定（今の agora にはある）
 - 古い会話の HOME と作業場所の片付け

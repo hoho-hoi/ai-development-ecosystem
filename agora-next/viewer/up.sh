@@ -16,6 +16,8 @@ docker run -d --name agora-webui-next --network host --restart unless-stopped \
   -e OFFLINE_MODE=True -e ENABLE_VERSION_UPDATE_CHECK=False \
   -e DEFAULT_LOCALE=ja-JP \
   -e CORS_ALLOW_ORIGIN="http://127.0.0.1:3011;http://localhost:3011" \
+  ${MACHINE_CONNECTIONS:+-e MACHINE_CONNECTIONS} \
+  -v /etc/localtime:/etc/localtime:ro \
   -v agora-webui-next:/app/backend/data \
   -v "$CONFIG:/run/agora/viewer.yaml:ro" \
   "${IMAGE:-agora-webui:next}" >/dev/null
