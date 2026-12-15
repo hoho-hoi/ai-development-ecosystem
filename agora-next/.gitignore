@@ -1,0 +1,4 @@
+.venv/
+.harness/
+__pycache__/
+*.egg-info/

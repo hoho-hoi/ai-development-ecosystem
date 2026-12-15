@@ -1,0 +1,14 @@
+# What this machine serves. Run: agora examples/agora.yaml
+port: 8780
+# url: http://this-machine:8780   # how wrappers on other machines reach this one
+modules: [asker, helper]
+harnesses:
+  codex:
+    command: [../.harness/codex/node, ../.harness/codex/node_modules/@agentclientprotocol/codex-acp/dist/index.js]
+llm:
+  url: http://127.0.0.1:4000
+  key_env: AGORA_LLM_KEY
+# improve:                                      # who looks at finished sessions; leave out for none
+#   url: http://127.0.0.1:8780/improver/mcp
+#   quiet_minutes: 10
+#   every_minutes: 10

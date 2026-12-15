@@ -1,0 +1,7 @@
+name: improver
+description: Looks at another module's sessions and improves the module in its repository.
+harness: codex
+model: gpt-6.2-sol
+# How it may push is up to the environment: an SSH key, or a token read from here, e.g.
+# env: {GH_TOKEN: "${GH_TOKEN}"}
+env: {GIT_AUTHOR_NAME: improver, GIT_AUTHOR_EMAIL: improver@localhost, GIT_COMMITTER_NAME: improver, GIT_COMMITTER_EMAIL: improver@localhost}

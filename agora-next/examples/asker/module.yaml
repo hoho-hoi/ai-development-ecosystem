@@ -1,0 +1,6 @@
+name: asker
+description: Answers by asking helper.
+harness: codex
+model: gpt-6.2-sol
+agents:
+  helper: http://127.0.0.1:8780/helper/mcp

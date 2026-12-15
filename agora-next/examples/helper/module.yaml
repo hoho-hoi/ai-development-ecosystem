@@ -1,0 +1,4 @@
+name: helper
+description: Answers short questions.
+harness: codex
+model: gpt-6.2-sol

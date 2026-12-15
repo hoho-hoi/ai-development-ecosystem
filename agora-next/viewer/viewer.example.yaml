@@ -1,0 +1,8 @@
+# The wrappers the viewer shows. Copy this, and give its path to up.sh; after a change, run up.sh again.
+url: http://127.0.0.1:3011/api/v1/agora/mcp   # where wrappers send answers: this viewer
+modules:
+  - http://127.0.0.1:8780/asker
+  - http://127.0.0.1:8780/helper
+# Open WebUI's machine id -> the machine's name in a wrapper's `info`, to choose a working directory there
+# machines: {wsl: my-pc}
+# windows_machines: []   # machine ids whose paths are C:\..., reached as /mnt/c/...
