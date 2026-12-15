@@ -175,7 +175,9 @@ class WrapperTest(unittest.IsolatedAsyncioTestCase):
             hits = (await h.call("a", "search_sessions", dev=True, query="WILL call"))["hits"]
             self.assertEqual([(x["session"], x["turn"]) for x in hits], [(s, 1)])
             self.assertEqual((await h.call("a", "list_sessions", dev=True, origin="other"))["total"], 0)
-            self.assertEqual((await h.call("a", "info", dev=True))["version"], "v1")
+            info = await h.call("a", "info", dev=True)
+            self.assertEqual((info["version"], info["skills"]), ("v1", []))
+            self.assertIn("send", [t["name"] for t in info["tools"] if t["description"]])
 
     async def test_new_version_applies_after_the_turn_and_memory_stays(self):
         async with Host(self.root, {"m": {}}) as h:
@@ -184,7 +186,7 @@ class WrapperTest(unittest.IsolatedAsyncioTestCase):
             await h.until("m", s, lambda x: x["state"] == "working")
             (d / "AGENTS.md").write_text("v2 instructions")
             (d / "skills" / "new").mkdir(parents=True)
-            (d / "skills" / "new" / "SKILL.md").write_text("x")
+            (d / "skills" / "new" / "SKILL.md").write_text("---\nname: new\ndescription: for tests\n---\nx")
             (d / "VERSION").write_text("v2")
             await h.call("m", "send", body="ENV", session=s)
             await h.call("m", "send", body="MEMORY", session=s)
@@ -193,6 +195,7 @@ class WrapperTest(unittest.IsolatedAsyncioTestCase):
             self.assertEqual(out[0], "echo: SLEEP 1")
             env = json.loads(out[1])
             self.assertEqual((env["instructions"], env["skills"]), ("v2 instructions", ["new"]))
+            self.assertEqual((await h.call("m", "info", dev=True))["skills"], [{"name": "new", "description": "for tests"}])
             self.assertEqual(json.loads(out[2]), ["SLEEP 1", "ENV", "MEMORY"])
             self.assertEqual(got["version"], "v2")
             self.assertNotIn("REPLAYED", json.dumps(got))

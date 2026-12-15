@@ -60,6 +60,16 @@ def read_version(directory: Path) -> str:
     return f.read_text(encoding="utf-8").strip() if f.is_file() else "unversioned"
 
 
+def skill_description(skill: Path) -> str:
+    """What the head of its SKILL.md says it is for; empty when it has no readable one."""
+    parts = (skill / "SKILL.md").read_text(encoding="utf-8").split("---", 2)
+    try:
+        head = yaml.safe_load(parts[1]) if len(parts) == 3 and not parts[0].strip() else None
+    except yaml.YAMLError:
+        return ""
+    return str(head.get("description") or "") if isinstance(head, dict) else ""
+
+
 def _load_tools(directory: Path) -> tuple[Callable[..., Any], ...]:
     f = directory / "tools.py"
     if not f.is_file():

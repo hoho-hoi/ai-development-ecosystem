@@ -2,12 +2,14 @@
 
 from __future__ import annotations
 
+import inspect
 import json
 import platform
 from datetime import datetime
 from typing import Any, Callable
 
 from .conversations import Conversations
+from .module import skill_description
 
 HEAD = 200  # characters of a request or an output in a list
 
@@ -41,7 +43,9 @@ def dev_tools(c: Conversations) -> list[Callable[..., Any]]:
         m = c.source.current()
         return {"name": m.name, "description": m.description, "machine": platform.node(), "url": c.url,
                 "version": m.version, "repository": m.repository, "harness": m.harness, "model": m.model, "effort": m.effort,
-                "agents": sorted(m.agents), "tools": [t.__name__ for t in m.tools], "load_error": c.source.error}
+                "agents": sorted(m.agents), "load_error": c.source.error,
+                "tools": [{"name": t.__name__, "description": inspect.getdoc(t) or ""} for t in m.tools],
+                "skills": [{"name": s.name, "description": skill_description(s)} for s in m.skills]}
 
     def list_sessions(state: str | None = None, origin: str | None = None, since: str | None = None,
                       until: str | None = None, version: str | None = None, origin_sessions: list[str] | None = None,
