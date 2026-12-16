@@ -21,7 +21,7 @@ AI エージェント（モジュールのフォルダー）を包んで、HTTP 
 | ファイル | 中身 |
 |---|---|
 | `module.yaml` | `name`、`harness`（`codex`、`claude-code`）、`model`、`effort`、`description`、`agents`（ほかのラッパー：名前 → URL）、`mcps`（普通の MCP）、`env`、`permissions`（`allow`・`deny`）、`repository`（`info` がそのまま返す） |
-| `AGENTS.md` | 指示 |
+| `AGENTS.md` | 指示。ほかのエージェントに頼むモジュールには「待つ間は何も書かずにターンを終える」と書く（書くと途中経過も起動元へ届き、起動元のターンが1回増える） |
 | `skills/` | skill ごとのフォルダー |
 | `tools.py` | 公開するツール。`send` も普通の関数 |
 | `VERSION` | 版の文字列。配置する側（CD）が**最後に**書き換える。変わっていれば次のターンから新しい中身で、同じ会話を続ける。ラッパーは写しを取って使うので、配置の途中や壊れた版が混ざることはない |
