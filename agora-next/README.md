@@ -24,7 +24,7 @@ AI エージェント（モジュールのフォルダー）を包んで、HTTP 
 | `AGENTS.md` | 指示。ほかのエージェントに頼むモジュールには「待つ間は何も書かずにターンを終える」と書く（書くと途中経過も起動元へ届き、起動元のターンが1回増える） |
 | `skills/` | skill ごとのフォルダー |
 | `tools.py` | 公開するツール。`send` も普通の関数 |
-| `VERSION` | 版の文字列。配置する側（CD）が**最後に**書き換える。変わっていれば次のターンから新しい中身で、同じ会話を続ける。ラッパーは写しを取って使うので、配置の途中や壊れた版が混ざることはない |
+| `VERSION` | 版の文字列。配置する側（CD）が**最後に**書き換える。変わっていれば次のターンから新しい中身で、同じ会話を続ける。ラッパーは写しを取って使うので、配置の途中や壊れた版が混ざることはない。`harness` も変えてよい：前の会話は、それまでに届いた文と返した文を新しいハーネスに渡して続ける（途中の作業の記憶は渡らない） |
 
 ```python
 from agora.tools import send, fork
@@ -45,6 +45,8 @@ python3 -m venv .venv && .venv/bin/pip install -e .
 .venv/bin/agora examples/agora.yaml
 .venv/bin/python -W ignore -m unittest discover -s tests
 ```
+
+ハーネスごとのアダプタ（ACP）は別に入れて、`agora.yaml` の `harnesses` に書く：`codex` は `@agentclientprotocol/codex-acp`（2.13.0）、`claude-code` は `@agentclientprotocol/claude-agent-acp`（0.75.1）。ほかのハーネスを足すときは、`harness.py` に設定の作り方を書く。
 
 モジュールは `deploy.sh <リポジトリ> <ブランチ> <パス> <置き場所>` で置く（`VERSION` は最後に書く）。動かしたまま置き換えてよい。
 
@@ -85,5 +87,5 @@ python3 -m venv .venv && .venv/bin/pip install -e .
 - 改善が本当に良くなったかの確認（見本の改善役は、評価せずに main へ push する）
 - 同時に動かす数の上限、ハーネスの組み込みツールを切る設定（今の agora にはある）
 - 古い会話の HOME と作業場所の片付け
-- `claude-code` は設定を書いただけで、実物で動かしていない
+- `claude-code` で Claude のモデルは動かしていない（`gpt-*` を LiteLLM 経由で動かした）
 - 認証（URL を知っていれば誰でも呼べる。既定では 127.0.0.1 だけで待つ）。コンテナは使わないので、エージェントはこのユーザーの権限で動く。

@@ -5,6 +5,8 @@ modules: [asker, helper]
 harnesses:
   codex:
     command: [../.harness/codex/node, ../.harness/codex/node_modules/@agentclientprotocol/codex-acp/dist/index.js]
+  # claude-code:
+  #   command: [../.harness/codex/node, ../.harness/claude-code/node_modules/@agentclientprotocol/claude-agent-acp/dist/index.js]
 llm:
   url: http://127.0.0.1:4000
   key_env: AGORA_LLM_KEY

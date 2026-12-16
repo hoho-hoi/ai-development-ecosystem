@@ -18,6 +18,15 @@ from .acp import STREAM_LIMIT
 from .config import HostConfig
 from .module import Module
 
+# Claude Code does not let a turn end without text: it tells the model to write something. So
+# there the model writes this instead, and the wrapper takes it for no output.
+SILENCE = "<nothing/>"
+CLAUDE_NOTE = f"""
+
+When you are to end a turn without writing anything, for example to wait for an answer, write
+exactly `{SILENCE}` and nothing else.
+"""
+
 PASSTHROUGH = ("PATH", "LANG", "LC_ALL", "TERM", "TZ", "SSL_CERT_FILE", "HTTPS_PROXY", "NO_PROXY")
 
 
@@ -56,7 +65,8 @@ def _codex(module: Module, home: Path, cfg: HostConfig) -> dict[str, str]:
 def _claude(module: Module, home: Path, cfg: HostConfig) -> dict[str, str]:
     d = home / ".claude"
     _fresh_skills(module, d / "skills")
-    (d / "CLAUDE.md").write_text(module.instructions, encoding="utf-8")
+    (d / "CLAUDE.md").write_text(module.instructions + CLAUDE_NOTE, encoding="utf-8")
+    (d / "settings.json").write_text(json.dumps({"effortLevel": module.effort} if module.effort else {}), encoding="utf-8")
     env = {"CLAUDE_CONFIG_DIR": str(d), "DISABLE_AUTOUPDATER": "1"}
     if module.model:
         env["ANTHROPIC_MODEL"] = module.model
@@ -67,6 +77,8 @@ def _claude(module: Module, home: Path, cfg: HostConfig) -> dict[str, str]:
 
 PREPARE = {"codex": _codex, "claude-code": _claude}
 LLM_KEY = {"codex": "AGORA_LLM_KEY", "claude-code": "ANTHROPIC_API_KEY"}
+# These report usage several times in one model call, not once after each.
+REPEATS_USAGE = {"claude-code"}
 # Claude Code reads project settings from the workspace unless told not to.
 SESSION_META: dict[str, dict[str, Any]] = {"claude-code": {"claudeCode": {"options": {"settingSources": ["user"]}}}}
 
@@ -75,16 +87,17 @@ async def start(module: Module, cfg: HostConfig, home: Path, cwd: str, stderr: P
     how = cfg.harnesses.get(module.harness)
     if how is None:
         raise ValueError(f"this host has no harness {module.harness!r} (agora.yaml: harnesses)")
+    if module.harness not in PREPARE:  # it would run without the module's instructions and skills
+        raise ValueError(f"agora cannot set up the harness {module.harness!r}; it knows {', '.join(PREPARE)}")
     home.mkdir(parents=True, exist_ok=True)
     env = {k: os.environ[k] for k in PASSTHROUGH if k in os.environ}
     env["HOME"] = str(home)
     env.update(how.env)
-    if module.harness in PREPARE:
-        env.update(PREPARE[module.harness](module, home, cfg))
-        if cfg.llm_key_env:
-            if cfg.llm_key_env not in os.environ:
-                raise ValueError(f"{cfg.llm_key_env} is not set (agora.yaml: llm.key_env)")
-            env[LLM_KEY[module.harness]] = os.environ[cfg.llm_key_env]
+    env.update(PREPARE[module.harness](module, home, cfg))
+    if cfg.llm_key_env:
+        if cfg.llm_key_env not in os.environ:
+            raise ValueError(f"{cfg.llm_key_env} is not set (agora.yaml: llm.key_env)")
+        env[LLM_KEY[module.harness]] = os.environ[cfg.llm_key_env]
     env.update(module.env)
     with open(stderr, "ab") as err:
         return await asyncio.create_subprocess_exec(

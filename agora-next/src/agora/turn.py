@@ -15,11 +15,15 @@ class Turn:
         self._kind, self._buffer = "", ""
         self._calls: dict[str, tuple[int, dict[str, Any]]] = {}
         self._model_calls = 0
+        self.repeats_usage = False  # whether usage also comes when the model wrote nothing new
+        self._wrote = False
         self._started = time.monotonic()
 
     def update(self, u: dict[str, Any]) -> None:
         """An ACP session/update."""
         what = u.get("sessionUpdate")
+        if what in ("agent_message_chunk", "agent_thought_chunk", "tool_call"):
+            self._wrote = True
         if what in ("agent_message_chunk", "agent_thought_chunk"):
             kind = "text" if what == "agent_message_chunk" else "thought"
             text = (u.get("content") or {}).get("text") or ""
@@ -34,7 +38,9 @@ class Turn:
             self.final = ""
             self._tool(u)
         elif what == "usage_update":  # comes after each model call
-            self._model_calls += 1
+            if self._wrote or not self.repeats_usage:
+                self._model_calls += 1
+            self._wrote = False
 
     def _tool(self, u: dict[str, Any]) -> None:
         cid = u.get("toolCallId") or ""

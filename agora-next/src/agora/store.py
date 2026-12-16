@@ -11,7 +11,7 @@ from typing import Any
 SCHEMA = """
 CREATE TABLE IF NOT EXISTS sessions (
   id TEXT PRIMARY KEY, origin_url TEXT NOT NULL, origin_session TEXT NOT NULL, origin_name TEXT NOT NULL,
-  workspace TEXT NOT NULL, acp_id TEXT, version TEXT NOT NULL, forked_from TEXT,
+  workspace TEXT NOT NULL, acp_id TEXT, harness TEXT, version TEXT NOT NULL, forked_from TEXT,
   state TEXT NOT NULL, turns INTEGER NOT NULL DEFAULT 0, created REAL NOT NULL, updated REAL NOT NULL,
   first_request TEXT NOT NULL DEFAULT '', last_output TEXT NOT NULL DEFAULT '',
   model TEXT, model_calls INTEGER NOT NULL DEFAULT 0, input_tokens INTEGER NOT NULL DEFAULT 0,
@@ -39,6 +39,8 @@ class Store:
         self.db.row_factory = sqlite3.Row
         self.db.execute("PRAGMA journal_mode=WAL")
         self.db.executescript(SCHEMA)
+        if "harness" not in {c["name"] for c in self.db.execute("PRAGMA table_info(sessions)")}:
+            self.db.execute("ALTER TABLE sessions ADD COLUMN harness TEXT")  # a database from before it was kept
 
     def rows(self, sql: str, *args: Any) -> list[dict[str, Any]]:
         return [dict(r) for r in self.db.execute(sql, args)]

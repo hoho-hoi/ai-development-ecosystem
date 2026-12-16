@@ -57,7 +57,7 @@ class Host:
                 (d / "AGENTS.md").write_text("v1 instructions")
                 (d / "VERSION").write_text("v1")
         self.cfg = HostConfig(modules=list(self.modules.values()), port=port, state_dir=root / "state",
-                              harnesses={"codex": HarnessCommand([sys.executable, str(FAKE)])}, **cfg)
+                              harnesses={n: HarnessCommand([sys.executable, str(FAKE)]) for n in ("codex", "claude-code", "other")}, **cfg)
 
     async def __aenter__(self):
         self.server = uvicorn.Server(uvicorn.Config(build_app(self.cfg), host="127.0.0.1", port=self.cfg.port,
@@ -213,6 +213,38 @@ class WrapperTest(unittest.IsolatedAsyncioTestCase):
             self.assertEqual(json.loads((await h.until("m", f, idle(1)))["last_output"]), ["one", "MEMORY"])
             await h.call("m", "send", body="MEMORY", session=s)
             self.assertEqual(json.loads((await h.until("m", s, idle(2)))["last_output"]), ["one", "MEMORY"])
+
+    async def test_another_harness_takes_over_with_what_was_said(self):
+        async with Host(self.root, {"m": {}}) as h:
+            s = (await h.call("m", "send", self.nowhere, body="one"))["session"]
+            await h.until("m", s, idle(1))
+            (h.modules["m"] / "module.yaml").write_text(json.dumps({"name": "m", "harness": "claude-code"}))
+            (h.modules["m"] / "VERSION").write_text("v2")
+            f = (await h.call("m", "fork", self.nowhere, session=s, body="three"))["session"]
+            said = "[boss]\none\n\n[you]\necho: one\n\n[end of what was said]\n\nFrom: boss"
+            self.assertIn(said, (await h.until("m", f, idle(1)))["last_output"])
+            await h.call("m", "send", body="two", session=s)
+            self.assertIn(said.removesuffix("From: boss"), (await h.until("m", s, idle(2)))["last_output"])
+            # told once; from then on it is this harness's own memory
+            await h.call("m", "send", body="four", session=s)
+            self.assertEqual((await h.until("m", s, idle(3)))["last_output"], "echo: four")
+            (h.modules["m"] / "VERSION").write_text("v3")
+            await h.call("m", "send", body="five", session=s)
+            self.assertEqual((await h.until("m", s, idle(4)))["last_output"], "echo: five")
+
+    async def test_nothing_to_say_sends_nothing(self):
+        async with Host(self.root, {"a": {}, "b": {"harness": "claude-code"}}) as h:
+            a = (await h.call("a", "send", self.nowhere, body="one"))["session"]
+            await h.until("a", a, idle(1))
+            s = (await h.call("b", "send", (h.url("a"), a), body="NOTHING"))["session"]
+            got = await h.until("b", s, idle(1))
+            self.assertEqual((got["last_output"], kinds(got, "output"), got["model_calls"]), ("", [], 1))
+            self.assertEqual((await h.call("a", "get_session", dev=True, session=a))["turns"], 1)
+
+    async def test_a_harness_agora_cannot_set_up_is_an_error(self):
+        async with Host(self.root, {"m": {"harness": "other"}}) as h:
+            s = (await h.call("m", "send", self.nowhere, body="one"))["session"]
+            self.assertIn("cannot set up the harness 'other'", (await h.until("m", s, idle(1)))["last_output"])
 
     async def test_workspace(self):
         async with Host(self.root, {"m": {}}) as h:

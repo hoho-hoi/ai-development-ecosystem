@@ -3,6 +3,7 @@
     CALL <server> <tool> <json>   call that MCP tool, then answer "called: <result>"
     SLEEP <seconds>               wait, then answer
     MEMORY                        answer with every body so far (kept in $HOME, so it survives load)
+    NOTHING                       answer what Claude Code is told to write when it has nothing to say
     ENV                           answer with instructions, skills, cwd and MCP server names
     CRASH                         exit
     anything else                 answer "echo: <body>"
@@ -56,6 +57,8 @@ def answer(body):
         time.sleep(float(body.split()[1]))
     if body == "MEMORY":
         return MEMORY.read_text()
+    if body == "NOTHING":
+        return "<nothing/>"
     if body == "ENV":
         d = Path(os.environ["CODEX_HOME"])
         return json.dumps({"instructions": (d / "AGENTS.md").read_text(), "cwd": os.getcwd(),
@@ -83,5 +86,6 @@ for line in sys.stdin:
         body = p["prompt"][0]["text"].split("\n\n", 1)[1]
         MEMORY.write_text(json.dumps(json.loads(MEMORY.read_text()) + [body]))
         say(answer(body))
-        update(sessionUpdate="usage_update", used=10, size=100)
+        for _ in range(3 if "CLAUDE_CONFIG_DIR" in os.environ else 1):
+            update(sessionUpdate="usage_update", used=10, size=100)
         out(id=rid, result={"stopReason": "end_turn", "usage": {"inputTokens": 5, "cachedReadTokens": 2, "outputTokens": 3}})

@@ -39,7 +39,9 @@ class Body:
     proc: asyncio.subprocess.Process
     acp: AcpClient
     version: str
+    harness: str
     identity: Caller  # what it shows the agents it talks to
+    story: str = ""  # what was said under another harness, for this one's first prompt
 
 
 class Conversations:
@@ -48,6 +50,9 @@ class Conversations:
         self.name = source.current().name
         self.url = f"{cfg.url}/{self.name}/mcp"
         self.store = Store(cfg.state_dir / "history" / f"{self.name}.db")
+        # sessions from before the harness was kept: the module has not changed its harness since
+        self.store.db.execute("UPDATE sessions SET harness = ? WHERE harness IS NULL AND acp_id IS NOT NULL",
+                              (source.current().harness,))
         self._workers: dict[str, asyncio.Task[None]] = {}
         self._wake: dict[str, asyncio.Event] = {}
         self._bodies: dict[str, Body] = {}
@@ -84,8 +89,8 @@ class Conversations:
             raise ValueError(f"session {session} has not finished a turn yet or is working: fork it between turns")
         sid = secrets.token_hex(8)
         shutil.copytree(self._home(session), self._home(sid), symlinks=True)
-        self._create(sid, caller, src["workspace"], body, acp_id=src["acp_id"], forked_from=session,
-                     mcps=src["mcps"])
+        self._create(sid, caller, src["workspace"], body, acp_id=src["acp_id"], harness=src["harness"],
+                     forked_from=session, mcps=src["mcps"])
         return sid
 
     # --- life --------------------------------------------------------------------
@@ -171,10 +176,16 @@ class Conversations:
         usage: dict[str, int] = {}
         try:
             body = await self._ready_body(sid)
+            turn.repeats_usage = body.harness in harness.REPEATS_USAGE
             body.acp.on_update = turn.update
             sender = f"From: {msg['sender'] or 'unknown'} (session {msg['sender_session'] or 'none'})"
-            reason, usage = await body.acp.prompt(self.store.session(sid)["acp_id"], f"{sender}\n\n{msg['body']}")
+            reason, usage = await body.acp.prompt(self.store.session(sid)["acp_id"], f"{body.story}{sender}\n\n{msg['body']}")
+            if body.story:  # only now does this harness know it all
+                self.store.update_session(sid, harness=body.harness)
+                body.story = ""
             output = turn.final.strip()
+            if output == harness.SILENCE:
+                output = ""
             if reason != "end_turn":
                 output = f"{output}\n\n[stopped: {reason}]".strip()
             turn.end(usage)
@@ -197,19 +208,35 @@ class Conversations:
         await self._stop_body(sid)
         proc = await harness.start(module, self.cfg, self._home(sid), s["workspace"], self._dir(sid) / "stderr.log")
         acp = AcpClient(proc, allow=module.permissions != "deny")
-        body = self._bodies[sid] = Body(proc, acp, module.version, me)
+        body = self._bodies[sid] = Body(proc, acp, module.version, module.harness, me)
         await acp.initialize()
         mcps = self._mcps(module, me, json.loads(s["mcps"]))
         if any(m.get("type") == "http" for m in mcps) and not (acp.capabilities.get("mcpCapabilities") or {}).get("http"):
             raise ValueError(f"harness {module.harness} cannot use HTTP MCP servers")
         meta = harness.SESSION_META.get(module.harness)
         acp_id = s["acp_id"]
+        if acp_id and s["harness"] != module.harness:  # one harness cannot read another's memory
+            body.story = self._story(s)
+            acp_id = None
         if acp_id:
             await acp.load_session(acp_id, s["workspace"], mcps, meta)
         else:
             acp_id = await acp.new_session(s["workspace"], mcps, meta)
         self.store.update_session(sid, version=module.version, model=module.model, acp_id=acp_id)
+        if not body.story:
+            self.store.update_session(sid, harness=module.harness)
         return body
+
+    def _story(self, s: dict[str, Any]) -> str:
+        """What was said before this turn, also in the sessions this one was forked from."""
+        said = "SELECT * FROM entries WHERE session = ? AND kind IN ('message', 'output') AND "
+        rows = self.store.rows(said + "turn < ? ORDER BY id", s["id"], s["turns"])
+        while s["forked_from"]:
+            rows = self.store.rows(said + "ts < ? ORDER BY id", s["forked_from"], s["created"]) + rows
+            s = self.store.session(s["forked_from"])
+        lines = [f"[{'you' if r['kind'] == 'output' else json.loads(r['data'])['from'] or 'unknown'}]\n{r['text']}" for r in rows]
+        return ("You take over this conversation. What was said until now, without the work in between "
+                "(the files are in the working directory):\n\n" + "\n\n".join(lines) + "\n\n[end of what was said]\n\n")
 
     async def _stop_body(self, sid: str) -> None:
         if body := self._bodies.pop(sid, None):
