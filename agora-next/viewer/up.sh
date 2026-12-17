@@ -1,6 +1,7 @@
 #!/bin/bash
 # The viewer for agora wrappers (http://127.0.0.1:3011), beside the current one (3010).
-# up.sh VIEWER_YAML (see viewer.example.yaml)
+# up.sh VIEWER_YAML (see viewer.example.yaml). GITHUB_KEYS: the folder where the module github puts its
+# keys' files (its AGORA_GITHUB_TOKEN_DIR), for viewer.yaml's `github`.
 # Its source: ~/src/agora-webui-next (branch agora-next of the Open WebUI fork). Image:
 #   docker build -f Dockerfile.agora -t agora-webui:next ~/src/agora-webui-next
 set -e
@@ -17,6 +18,7 @@ docker run -d --name agora-webui-next --network host --restart unless-stopped \
   -e DEFAULT_LOCALE=ja-JP \
   -e CORS_ALLOW_ORIGIN="http://127.0.0.1:3011;http://localhost:3011" \
   ${MACHINE_CONNECTIONS:+-e MACHINE_CONNECTIONS} \
+  ${GITHUB_KEYS:+-v "$GITHUB_KEYS:$GITHUB_KEYS:ro"} \
   -v /etc/localtime:/etc/localtime:ro \
   -v agora-webui-next:/app/backend/data \
   -v "$CONFIG:/run/agora/viewer.yaml:ro" \

@@ -6,3 +6,6 @@ modules:
 # Open WebUI's machine id -> the machine's name in a wrapper's `info`, to choose a working directory there
 # machines: {wsl: my-pc}
 # windows_machines: []   # machine ids whose paths are C:\..., reached as /mnt/c/...
+# The module github: its issue_token gives the viewer a key to read the modules' private repositories
+# (start up.sh with GITHUB_KEYS, the folder its keys' files go to)
+# github: http://127.0.0.1:8780/github

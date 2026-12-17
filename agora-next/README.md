@@ -14,11 +14,13 @@ AI エージェント（モジュールのフォルダー）を包んで、HTTP 
 | URL | 中身 |
 |---|---|
 | `/<module>/mcp` | モジュールの `tools.py` が並べたツール |
-| `/<module>/dev/mcp` | 開発用。モジュールの中身と会話の記録（下の「開発用 MCP」） |
+| `/<module>/dev/mcp` | 開発用。動いている様子と会話の記録（下の「開発用 MCP」） |
 
 ## モジュール
 
-モジュールは1つのフォルダー。動く部分は `execution/` に置き、要件と評価をその隣に置く（`execution/` が無いフォルダーは、フォルダー全体が動く部分）。ハーネスに渡るのは指示と skill だけで、要件・設計・評価は人と改善役が開発用 MCP で読む。
+モジュールは1つのフォルダー。動く部分は `execution/` に置き、要件と評価をその隣に置く（`execution/` が無いフォルダーは、フォルダー全体が動く部分）。ハーネスに渡るのは指示と skill だけで、要件・設計・評価は人と改善役がリポジトリで読む。
+
+モジュールは AI を使わなくてもよい。ラッパーが MCP として出すものなら何でもよく、`tools.py` の関数だけのモジュールもある（例：GitHub の鍵を出す `github`）。`send` を並べないモジュールとは会話できず、viewer のチャットの相手にも出ない。
 
 ```
 <module>/
@@ -30,7 +32,7 @@ AI エージェント（モジュールのフォルダー）を包んで、HTTP 
 
 | ファイル | 中身 |
 |---|---|
-| `module.yaml` | `name`、`harness`（`codex`、`claude-code`）、`model`、`effort`、`description`、`agents`（ほかのラッパー：名前 → URL）、`mcps`（普通の MCP）、`env`、`permissions`（`allow`・`deny`）、`repository`（`info` がそのまま返す） |
+| `module.yaml` | `name`、`harness`（`codex`、`claude-code`）、`model`、`effort`、`description`、`agents`（ほかのラッパー：名前 → URL）、`mcps`（普通の MCP）、`env`、`permissions`（`allow`・`deny`）、`repository`（`url`・`branch`・`path`：このモジュールのフォルダー。CD が使い、`info` が版のコミットを足して返す） |
 | `AGENTS.md` | 指示。ほかのエージェントに頼むモジュールには「待つ間は何も書かずにターンを終える」と書く（書くと途中経過も起動元へ届き、起動元のターンが1回増える） |
 | `skills/` | skill ごとのフォルダー |
 | `tools.py` | 公開するツール。`send` も普通の関数 |
@@ -51,22 +53,15 @@ tools = [send, fork, review]
 
 ## 開発用 MCP
 
-`/<module>/dev/mcp`。viewer と改善役が使う。関心ごとに1つずつ分かれている。
+`/<module>/dev/mcp`。viewer と改善役が使う。モジュールのファイルに書いていないこと（動いている様子と会話）だけを返す。ファイル（指示、skill とその references、要件、設計、評価）は、`info` の `repository` の `commit` を GitHub などで読む。CD が置くのはそのコミットそのものなので、動いているものと同じになる。
 
 | ツール | 引数 | 返すもの |
 |---|---|---|
-| `info` | なし | 概要：`name`、`description`、`version`、`load_error`（新しい版を読み込めなかった理由）、`harness`、`model`、`effort`、`machine`、`url`、`repository`、名前だけの `tools`・`skills`・`agents` |
+| `info` | なし | 概要：`name`、`description`、`version`、`load_error`（新しい版を読み込めなかった理由）、`harness`、`model`、`effort`、`machine`、`url`、`repository`（`url`、`branch`、`path`、`commit`）、名前だけの `tools`・`skills`・`agents` |
 | `get_interface` | なし | つながり：`url`（公開の MCP）、`tools`（`name`、`description`、`input_schema`）、`agents`（`name`、`url`）、`mcps`（`name`、`url` か `command`。ヘッダーと環境変数は出さない） |
-| `get_instructions` | なし | 指示：`instructions`（AGENTS.md の本文）、`skills`（`name`、`description`） |
-| `get_skill` | `name` | skill 1つ：`text`（SKILL.md の本文）、`files`（ほかのファイル） |
-| `get_requirements` | なし | 要件：`purpose`、`requirements`（書いてあるまま。`id`、`statement`、`why`、`because`、`basis` など）、`files` |
-| `get_design` | なし | 設計：`design`（`id`、`decision`、`satisfies`、`reason` など）、`files` |
-| `get_evaluations` | なし | 評価：`cases`（`id`、`premise`、`input`、`expect`）、`criteria`（`id`、`kind`、`rubric`、`checks`、`cases`）、`files` |
 | `list_sessions` | `state`、`origin`、`since`、`until`、`version`、`origin_sessions`、`improved`、`limit`、`offset`（どれも省略可） | 会話の一覧（新しい順）と `total` |
 | `get_session` | `session`、`from_turn`、`to_turn`、`details` | 会話1つの記録（ターンごと） |
 | `search_sessions` | `query`、`limit` | 全会話から文字列を探した結果 |
-
-要件・設計・評価は、ファイルに書いてあるとおりに返す（つなぎ合わせは読む側がする。要件の `id` を、設計の `satisfies` と判断基準の `checks` が指す）。
 
 ## 動かす
 
@@ -109,7 +104,7 @@ exec <agora-next>/.venv/bin/python <agora-next>/cd.py "$1" <置き場所>/module
 
 `agora.yaml` に `improve:`（改善役の URL）を書くと、動きが止まって `quiet_minutes` 分たった会話のうち、まだ見てもらっていないものを、`every_minutes` 分ごとにまとめて改善役の `improve(module, dev_url, sessions)` に渡す。改善役の見本は `examples/improver`。
 
-1. 改善役は `dev_url` の開発用 MCP で会話を読み、`info` の `repository` を clone し、直して push する。
+1. 改善役は `dev_url` の開発用 MCP で会話を読み、`info` の `repository` を clone して `commit` を見て、直して push する。
 2. CD が新しい版をフォルダーに置き、`VERSION` を書き換える。
 3. 改善役の報告は `/<module>/improvement/mcp` に届き、見た会話の記録に `improvement` として残る（会話の相手には送らない）。
 
