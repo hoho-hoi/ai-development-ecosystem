@@ -80,7 +80,7 @@ def dev_tools(c: Conversations, schema: Callable[[Callable[..., Any]], dict[str,
         (/<module>/mcp), with each one's input schema. agents: the other agents it may ask (name,
         URL of their public MCP). mcps: other MCP servers its sessions have (name, URL or command)."""
         m = c.source.current()
-        return {"url": c.url + "/mcp",
+        return {"url": c.url,
                 "tools": [{"name": t.__name__, "description": inspect.getdoc(t) or "", "input_schema": schema(t)} for t in m.tools],
                 "agents": [{"name": n, "url": u} for n, u in sorted(m.agents.items())],
                 "mcps": [{"name": x["name"], **({"url": x["url"]} if "url" in x else {"command": [x["command"], *x["args"]]})}

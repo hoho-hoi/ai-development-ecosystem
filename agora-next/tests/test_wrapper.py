@@ -224,6 +224,7 @@ class WrapperTest(unittest.IsolatedAsyncioTestCase):
             dev = lambda tool, **a: h.call("w", tool, dev=True, **a)
             self.assertEqual((await dev("info"))["skills"], ["s"])
             i = await dev("get_interface")
+            self.assertEqual(i["url"], h.url("w"))
             review = next(t for t in i["tools"] if t["name"] == "review")
             self.assertEqual((review["description"], review["input_schema"]["properties"]["pr"]["type"], review["input_schema"]["required"]),
                              ("Review a PR.", "integer", ["pr"]))
