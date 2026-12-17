@@ -50,6 +50,22 @@ python3 -m venv .venv && .venv/bin/pip install -e .
 
 モジュールは `deploy.sh <リポジトリ> <ブランチ> <パス> <置き場所>` で置く（`VERSION` は最後に書く）。動かしたまま置き換えてよい。
 
+## CD
+
+モジュールのリポジトリの GitHub Actions が、push のあとこのマシンのランナー（self-hosted runner、ラベル `agora`）で `$AGORA_DEPLOY <取り出したリポジトリ>` を実行する。中身は `cd.py`：
+
+- 置いてあるモジュールのうち、`module.yaml` の `repository`（`url`・`branch`・`path`）がそのリポジトリとブランチのものだけを見て、変わったものだけを `deploy.sh` で置く。
+- 置く前に読み込めるかを確かめる。壊れていれば前の版が残り、GitHub の実行結果が失敗になる。
+- 新しいモジュールは、最初の1回だけ `deploy.sh` で置いて、`agora.yaml` に書く。
+- 戻すときは GitHub で revert する。
+
+`AGORA_DEPLOY` は、ランナーのフォルダーの `.env` に書く。このマシンでの置き場所を知っているのはそこだけで、リポジトリ側には書かない：
+
+```sh
+#!/bin/sh
+exec <agora-next>/.venv/bin/python <agora-next>/cd.py "$1" <置き場所>/modules
+```
+
 設定は `examples/agora.yaml` を参照。状態は `~/.agora`（`state_dir`）に置く：`history/`（SQLite）、`sessions/`（ハーネスの HOME）、`workspaces/<module>-<session>`（既定の作業場所）。
 
 ## viewer
@@ -83,7 +99,7 @@ python3 -m venv .venv && .venv/bin/pip install -e .
 
 ## まだ無いもの
 
-- main が進んだら `deploy.sh` を動かす CD
+- ラッパー自身と viewer の CD（`cd.py` が置くのはモジュールだけ）
 - 改善が本当に良くなったかの確認（見本の改善役は、評価せずに main へ push する）
 - 同時に動かす数の上限、ハーネスの組み込みツールを切る設定（今の agora にはある）
 - 古い会話の HOME と作業場所の片付け
