@@ -216,7 +216,7 @@ class WrapperTest(unittest.IsolatedAsyncioTestCase):
         (d / "execution" / "skills" / "s" / "SKILL.md").write_text("---\nname: s\ndescription: a skill\n---\nsteps")
         (d / "execution" / "skills" / "s" / "more" / "x.txt").write_text("x")
         (d / "execution" / "design.yaml").write_text("design:\n  - {id: d1, decision: short, satisfies: [r1]}\n")
-        (d / "requirements" / "requirements.yaml").write_text("purpose: {statement: p}\nrequirements:\n  - {id: r1, statement: s}\n")
+        (d / "requirements" / "requirements.yaml").write_text("purpose: {statement: p}\nrequirements:\n  - {id: r1, statement: s, basis: [{quote: q, date: 2026-11-29}]}\n")
         (d / "evaluations" / "cases.yaml").write_text("cases:\n  - {id: c1, input: hi}\n")
         (d / "evaluations" / "criteria.yaml").write_text("criteria:\n  - {id: k1, checks: [r1], cases: all}\n")
         (d / "VERSION").write_text("v1")
@@ -232,7 +232,8 @@ class WrapperTest(unittest.IsolatedAsyncioTestCase):
             s = await dev("get_skill", name="s")
             self.assertEqual((s["text"].split("---")[-1], s["files"]), ("\nsteps", ["more/x.txt"]))
             self.assertEqual(await dev("get_requirements"), {"files": ["requirements/requirements.yaml"], "purpose": {"statement": "p"},
-                                                            "requirements": [{"id": "r1", "statement": "s", "file": "requirements/requirements.yaml"}]})
+                                                            "requirements": [{"id": "r1", "statement": "s", "basis": [{"quote": "q", "date": "2026-11-29"}],
+                                                                             "file": "requirements/requirements.yaml"}]})
             self.assertEqual((await dev("get_design"))["design"], [{"id": "d1", "decision": "short", "satisfies": ["r1"]}])
             e = await dev("get_evaluations")
             self.assertEqual((e["files"], e["cases"][0]["id"], e["criteria"][0]["checks"]),

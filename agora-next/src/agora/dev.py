@@ -10,7 +10,7 @@ from __future__ import annotations
 import inspect
 import json
 import platform
-from datetime import datetime
+from datetime import date, datetime
 from pathlib import Path
 from typing import Any, Callable
 
@@ -45,9 +45,18 @@ def _summary(s: dict[str, Any]) -> dict[str, Any]:
             "cached_tokens": s["cached_tokens"], "output_tokens": s["output_tokens"]}
 
 
+def _plain(v: Any) -> Any:
+    """YAML's dates and times as the text they were written as, so that they go into JSON."""
+    if isinstance(v, dict):
+        return {str(k): _plain(x) for k, x in v.items()}
+    if isinstance(v, list):
+        return [_plain(x) for x in v]
+    return v.isoformat() if isinstance(v, (date, datetime)) else v
+
+
 def _yaml(f: Path) -> dict[str, Any]:
     data = yaml.safe_load(f.read_text(encoding="utf-8")) if f.is_file() else None
-    return data if isinstance(data, dict) else {}
+    return _plain(data) if isinstance(data, dict) else {}
 
 
 def _files(m: Module, *found: Path) -> list[str]:
