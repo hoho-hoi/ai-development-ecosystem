@@ -14,9 +14,19 @@ AI エージェント（モジュールのフォルダー）を包んで、HTTP 
 | URL | 中身 |
 |---|---|
 | `/<module>/mcp` | モジュールの `tools.py` が並べたツール |
-| `/<module>/dev/mcp` | `info`、`list_sessions`、`get_session`、`search_sessions` |
+| `/<module>/dev/mcp` | 開発用。モジュールの中身と会話の記録（下の「開発用 MCP」） |
 
 ## モジュール
+
+モジュールは1つのフォルダー。動く部分は `execution/` に置き、要件と評価をその隣に置く（`execution/` が無いフォルダーは、フォルダー全体が動く部分）。ハーネスに渡るのは指示と skill だけで、要件・設計・評価は人と改善役が開発用 MCP で読む。
+
+```
+<module>/
+  execution/      module.yaml、AGENTS.md、skills/、tools.py、design.yaml
+  requirements/   *.yaml（purpose と requirements）
+  evaluations/    cases.yaml、criteria.yaml
+  VERSION         配置する側が最後に書く
+```
 
 | ファイル | 中身 |
 |---|---|
@@ -24,7 +34,8 @@ AI エージェント（モジュールのフォルダー）を包んで、HTTP 
 | `AGENTS.md` | 指示。ほかのエージェントに頼むモジュールには「待つ間は何も書かずにターンを終える」と書く（書くと途中経過も起動元へ届き、起動元のターンが1回増える） |
 | `skills/` | skill ごとのフォルダー |
 | `tools.py` | 公開するツール。`send` も普通の関数 |
-| `VERSION` | 版の文字列。配置する側（CD）が**最後に**書き換える。変わっていれば次のターンから新しい中身で、同じ会話を続ける。ラッパーは写しを取って使うので、配置の途中や壊れた版が混ざることはない。`harness` も変えてよい：前の会話は、それまでに届いた文と返した文を新しいハーネスに渡して続ける（途中の作業の記憶は渡らない） |
+| `design.yaml` | どう作るか（`design`：決定・満たす要件・理由）。動きには使わない |
+| `VERSION` | 版の文字列（フォルダーの一番上）。配置する側（CD）が**最後に**書き換える。変わっていれば次のターンから新しい中身で、同じ会話を続ける。ラッパーは写しを取って使うので、配置の途中や壊れた版が混ざることはない。`harness` も変えてよい：前の会話は、それまでに届いた文と返した文を新しいハーネスに渡して続ける（途中の作業の記憶は渡らない） |
 
 ```python
 from agora.tools import send, fork
@@ -38,6 +49,25 @@ tools = [send, fork, review]
 
 返事を受け取りたいモジュールは `send` を並べておく。
 
+## 開発用 MCP
+
+`/<module>/dev/mcp`。viewer と改善役が使う。関心ごとに1つずつ分かれている。
+
+| ツール | 引数 | 返すもの |
+|---|---|---|
+| `info` | なし | 概要：`name`、`description`、`version`、`load_error`（新しい版を読み込めなかった理由）、`harness`、`model`、`effort`、`machine`、`url`、`repository`、名前だけの `tools`・`skills`・`agents` |
+| `get_interface` | なし | つながり：`url`（公開の MCP）、`tools`（`name`、`description`、`input_schema`）、`agents`（`name`、`url`）、`mcps`（`name`、`url` か `command`。ヘッダーと環境変数は出さない） |
+| `get_instructions` | なし | 指示：`instructions`（AGENTS.md の本文）、`skills`（`name`、`description`） |
+| `get_skill` | `name` | skill 1つ：`text`（SKILL.md の本文）、`files`（ほかのファイル） |
+| `get_requirements` | なし | 要件：`purpose`、`requirements`（書いてあるまま。`id`、`statement`、`why`、`because`、`basis` など）、`files` |
+| `get_design` | なし | 設計：`design`（`id`、`decision`、`satisfies`、`reason` など）、`files` |
+| `get_evaluations` | なし | 評価：`cases`（`id`、`premise`、`input`、`expect`）、`criteria`（`id`、`kind`、`rubric`、`checks`、`cases`）、`files` |
+| `list_sessions` | `state`、`origin`、`since`、`until`、`version`、`origin_sessions`、`improved`、`limit`、`offset`（どれも省略可） | 会話の一覧（新しい順）と `total` |
+| `get_session` | `session`、`from_turn`、`to_turn`、`details` | 会話1つの記録（ターンごと） |
+| `search_sessions` | `query`、`limit` | 全会話から文字列を探した結果 |
+
+要件・設計・評価は、ファイルに書いてあるとおりに返す（つなぎ合わせは読む側がする。要件の `id` を、設計の `satisfies` と判断基準の `checks` が指す）。
+
 ## 動かす
 
 ```sh
@@ -48,7 +78,7 @@ python3 -m venv .venv && .venv/bin/pip install -e .
 
 ハーネスごとのアダプタ（ACP）は別に入れて、`agora.yaml` の `harnesses` に書く：`codex` は `@agentclientprotocol/codex-acp`（2.13.0）、`claude-code` は `@agentclientprotocol/claude-agent-acp`（0.75.1）。ほかのハーネスを足すときは、`harness.py` に設定の作り方を書く。
 
-モジュールは `deploy.sh <リポジトリ> <ブランチ> <パス> <置き場所>` で置く（`VERSION` は最後に書く）。動かしたまま置き換えてよい。
+モジュールは `deploy.sh <リポジトリ> <ブランチ> <モジュールのフォルダー> <置き場所>` で置く（`VERSION` は最後に書く）。動かしたまま置き換えてよい。
 
 ## CD
 

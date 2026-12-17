@@ -176,8 +176,7 @@ class WrapperTest(unittest.IsolatedAsyncioTestCase):
             self.assertEqual([(x["session"], x["turn"]) for x in hits], [(s, 1)])
             self.assertEqual((await h.call("a", "list_sessions", dev=True, origin="other"))["total"], 0)
             info = await h.call("a", "info", dev=True)
-            self.assertEqual((info["version"], info["skills"]), ("v1", []))
-            self.assertIn("send", [t["name"] for t in info["tools"] if t["description"]])
+            self.assertEqual((info["version"], info["skills"], info["tools"]), ("v1", [], ["send", "fork", "review", "status", "improve"]))
 
     async def test_new_version_applies_after_the_turn_and_memory_stays(self):
         async with Host(self.root, {"m": {}}) as h:
@@ -195,7 +194,7 @@ class WrapperTest(unittest.IsolatedAsyncioTestCase):
             self.assertEqual(out[0], "echo: SLEEP 1")
             env = json.loads(out[1])
             self.assertEqual((env["instructions"], env["skills"]), ("v2 instructions", ["new"]))
-            self.assertEqual((await h.call("m", "info", dev=True))["skills"], [{"name": "new", "description": "for tests"}])
+            self.assertEqual((await h.call("m", "get_instructions", dev=True))["skills"], [{"name": "new", "description": "for tests"}])
             self.assertEqual(json.loads(out[2]), ["SLEEP 1", "ENV", "MEMORY"])
             self.assertEqual(got["version"], "v2")
             self.assertNotIn("REPLAYED", json.dumps(got))
@@ -204,6 +203,43 @@ class WrapperTest(unittest.IsolatedAsyncioTestCase):
             (d / "VERSION").write_text("v3")
             self.assertEqual(await h.call("m", "status"), "up, v2")
             self.assertIn("v3", (await h.call("m", "info", dev=True))["load_error"])
+
+    async def test_a_whole_module_folder_is_read_by_concern(self):
+        d = self.root / "modules" / "w"
+        (d / "execution" / "skills" / "s" / "more").mkdir(parents=True)
+        (d / "requirements").mkdir()
+        (d / "evaluations").mkdir()
+        (d / "execution" / "module.yaml").write_text(json.dumps({"name": "w", "harness": "codex", "agents": {"b": "http://x/b/mcp"},
+                                                                "mcps": [{"name": "docs", "url": "http://docs/mcp", "headers": {"k": "secret"}}]}))
+        (d / "execution" / "tools.py").write_text(TOOLS)
+        (d / "execution" / "AGENTS.md").write_text("be short")
+        (d / "execution" / "skills" / "s" / "SKILL.md").write_text("---\nname: s\ndescription: a skill\n---\nsteps")
+        (d / "execution" / "skills" / "s" / "more" / "x.txt").write_text("x")
+        (d / "execution" / "design.yaml").write_text("design:\n  - {id: d1, decision: short, satisfies: [r1]}\n")
+        (d / "requirements" / "requirements.yaml").write_text("purpose: {statement: p}\nrequirements:\n  - {id: r1, statement: s}\n")
+        (d / "evaluations" / "cases.yaml").write_text("cases:\n  - {id: c1, input: hi}\n")
+        (d / "evaluations" / "criteria.yaml").write_text("criteria:\n  - {id: k1, checks: [r1], cases: all}\n")
+        (d / "VERSION").write_text("v1")
+        async with Host(self.root, {"w": {}}) as h:
+            dev = lambda tool, **a: h.call("w", tool, dev=True, **a)
+            self.assertEqual((await dev("info"))["skills"], ["s"])
+            i = await dev("get_interface")
+            review = next(t for t in i["tools"] if t["name"] == "review")
+            self.assertEqual((review["description"], review["input_schema"]["properties"]["pr"]["type"], review["input_schema"]["required"]),
+                             ("Review a PR.", "integer", ["pr"]))
+            self.assertEqual((i["agents"], i["mcps"]), ([{"name": "b", "url": "http://x/b/mcp"}], [{"name": "docs", "url": "http://docs/mcp"}]))
+            self.assertEqual(await dev("get_instructions"), {"instructions": "be short", "skills": [{"name": "s", "description": "a skill"}]})
+            s = await dev("get_skill", name="s")
+            self.assertEqual((s["text"].split("---")[-1], s["files"]), ("\nsteps", ["more/x.txt"]))
+            self.assertEqual(await dev("get_requirements"), {"files": ["requirements/requirements.yaml"], "purpose": {"statement": "p"},
+                                                            "requirements": [{"id": "r1", "statement": "s", "file": "requirements/requirements.yaml"}]})
+            self.assertEqual((await dev("get_design"))["design"], [{"id": "d1", "decision": "short", "satisfies": ["r1"]}])
+            e = await dev("get_evaluations")
+            self.assertEqual((e["files"], e["cases"][0]["id"], e["criteria"][0]["checks"]),
+                             (["evaluations/cases.yaml", "evaluations/criteria.yaml"], "c1", ["r1"]))
+            s = (await h.call("w", "send", self.nowhere, body="ENV"))["session"]
+            env = json.loads((await h.until("w", s, idle(1)))["last_output"])
+            self.assertEqual((env["instructions"], env["skills"]), ("be short", ["s"]))
 
     async def test_fork_remembers_and_leaves_the_original_alone(self):
         async with Host(self.root, {"m": {}}) as h:

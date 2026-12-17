@@ -1,12 +1,18 @@
 """A module: the folder that decides what an agent is.
 
-    module.yaml   name, description, harness, model, agents, mcps, ...
-    AGENTS.md     instructions
-    skills/       one folder per skill
-    tools.py      `tools = [...]`: the functions published as MCP tools
-    VERSION       an opaque string, written by whatever deploys the folder
+    execution/        what runs (the folder itself, when it has no execution/)
+      module.yaml     name, description, harness, model, agents, mcps, ...
+      AGENTS.md       instructions
+      skills/         one folder per skill
+      tools.py        `tools = [...]`: the functions published as MCP tools
+      design.yaml     how it is made, and which requirements each decision is for
+    requirements/     *.yaml: what it must do, and why
+    evaluations/      cases.yaml and criteria.yaml: how it is tried
+    VERSION           an opaque string, written by whatever deploys the folder
 
-The wrapper only compares VERSION; it knows nothing about git.
+Only execution/ reaches the harness (its instructions and skills); the rest is for people and
+the improver, through the development MCP. The wrapper only compares VERSION; it knows nothing
+about git.
 """
 
 from __future__ import annotations
@@ -31,7 +37,8 @@ _serial = itertools.count(1)
 
 @dataclass(frozen=True)
 class Module:
-    directory: Path
+    directory: Path  # what runs: module.yaml, AGENTS.md, skills/, tools.py
+    root: Path  # the module's folder: VERSION, and requirements/ and evaluations/ if it has them
     version: str
     name: str
     harness: str
@@ -90,8 +97,12 @@ def _acp_mcp(m: dict[str, Any]) -> dict[str, Any]:
             "env": [{"name": k, "value": str(v)} for k, v in (m.get("env") or {}).items()]}
 
 
-def load_module(directory: Path) -> Module:
-    version = read_version(directory)
+def running_part(folder: Path) -> Path:
+    return folder / "execution" if (folder / "execution" / "module.yaml").is_file() else folder
+
+
+def load_module(folder: Path) -> Module:
+    version, directory = read_version(folder), running_part(folder)
     raw = expand(yaml.safe_load((directory / "module.yaml").read_text(encoding="utf-8")))
     if not re.fullmatch(r"[a-z0-9][a-z0-9-]*", raw.get("name", "")):
         raise ValueError(f"{raw.get('name')!r}: name must be lowercase letters, digits and '-'")
@@ -99,7 +110,7 @@ def load_module(directory: Path) -> Module:
     clash = {m["name"] for m in raw["mcps"]} & set(raw.get("agents") or {})
     if clash:
         raise ValueError(f"{raw.get('name')!r}: used in both agents and mcps: {', '.join(sorted(clash))}")
-    return Module(directory=directory, version=version, tools=_load_tools(directory), **raw)
+    return Module(directory=directory, root=folder, version=version, tools=_load_tools(directory), **raw)
 
 
 class ModuleSource:

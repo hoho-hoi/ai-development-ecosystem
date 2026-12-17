@@ -74,6 +74,22 @@ class CD(unittest.TestCase):
         self.assertTrue(self.run_cd()[0])
         self.assertEqual(self.version("one"), head)
 
+    def test_a_flat_one_becomes_a_whole_folder(self):
+        d = self.origin / "one"
+        (d / "requirements").mkdir()
+        (d / "requirements/r.yaml").write_text("requirements: []\n")
+        f = d / "execution/module.yaml"
+        f.write_text(f.read_text().replace("path: one/execution", "path: one"))
+        head = self.commit()
+        self.assertEqual(self.run_cd(), (True, ""))
+        self.assertEqual(self.version("one"), head)
+        self.assertTrue((self.place / "one/execution/module.yaml").is_file() and (self.place / "one/requirements/r.yaml").is_file())
+        self.assertFalse((self.place / "one/module.yaml").exists())
+        (d / "execution/AGENTS.md").write_text("second")
+        head = self.commit()
+        self.assertEqual(self.run_cd(), (True, ""))
+        self.assertEqual((self.place / "one/execution/AGENTS.md").read_text(), "second")
+
     def test_a_removed_one_stays(self):
         old = self.version("one")
         self.git("rm", "-rq", "one")

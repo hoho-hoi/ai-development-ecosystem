@@ -1,4 +1,9 @@
-"""The development MCP: what a viewer and an improver need to look at sessions."""
+"""The development MCP: what a viewer and an improver need to look at a module and its sessions.
+
+One tool per concern: what it is (info), how it is reached and what it reaches (get_interface),
+what it is told (get_instructions, get_skill), why (get_requirements), how it is made (get_design),
+how it is tried (get_evaluations), and what it did (list_sessions, get_session, search_sessions).
+"""
 
 from __future__ import annotations
 
@@ -6,10 +11,13 @@ import inspect
 import json
 import platform
 from datetime import datetime
+from pathlib import Path
 from typing import Any, Callable
 
+import yaml
+
 from .conversations import Conversations
-from .module import skill_description
+from .module import Module, skill_description
 
 HEAD = 200  # characters of a request or an output in a list
 
@@ -37,15 +45,84 @@ def _summary(s: dict[str, Any]) -> dict[str, Any]:
             "cached_tokens": s["cached_tokens"], "output_tokens": s["output_tokens"]}
 
 
-def dev_tools(c: Conversations) -> list[Callable[..., Any]]:
+def _yaml(f: Path) -> dict[str, Any]:
+    data = yaml.safe_load(f.read_text(encoding="utf-8")) if f.is_file() else None
+    return data if isinstance(data, dict) else {}
+
+
+def _files(m: Module, *found: Path) -> list[str]:
+    return [str(f.relative_to(m.root)) for f in found if f.is_file()]
+
+
+def dev_tools(c: Conversations, schema: Callable[[Callable[..., Any]], dict[str, Any]]) -> list[Callable[..., Any]]:
+    """`schema` gives a published tool's input schema."""
+
     def info() -> dict[str, Any]:
-        """What this module is, where it runs and where its source is."""
+        """What this module is, where it runs and where its source is. The names of its tools,
+        skills and agents only: get_interface and get_instructions have the rest."""
         m = c.source.current()
         return {"name": m.name, "description": m.description, "machine": platform.node(), "url": c.url,
                 "version": m.version, "repository": m.repository, "harness": m.harness, "model": m.model, "effort": m.effort,
-                "agents": sorted(m.agents), "load_error": c.source.error,
-                "tools": [{"name": t.__name__, "description": inspect.getdoc(t) or ""} for t in m.tools],
+                "load_error": c.source.error, "tools": [t.__name__ for t in m.tools],
+                "skills": [s.name for s in m.skills], "agents": sorted(m.agents)}
+
+    def get_interface() -> dict[str, Any]:
+        """How others reach this module and what it reaches. tools: what its public MCP publishes
+        (/<module>/mcp), with each one's input schema. agents: the other agents it may ask (name,
+        URL of their public MCP). mcps: other MCP servers its sessions have (name, URL or command)."""
+        m = c.source.current()
+        return {"url": c.url + "/mcp",
+                "tools": [{"name": t.__name__, "description": inspect.getdoc(t) or "", "input_schema": schema(t)} for t in m.tools],
+                "agents": [{"name": n, "url": u} for n, u in sorted(m.agents.items())],
+                "mcps": [{"name": x["name"], **({"url": x["url"]} if "url" in x else {"command": [x["command"], *x["args"]]})}
+                         for x in m.mcps]}
+
+    def get_instructions() -> dict[str, Any]:
+        """What the agent is told: its instructions (AGENTS.md, read in every session) and its skills
+        (read when it needs them). get_skill has a skill's text."""
+        m = c.source.current()
+        return {"instructions": m.instructions,
                 "skills": [{"name": s.name, "description": skill_description(s)} for s in m.skills]}
+
+    def get_skill(name: str) -> dict[str, Any]:
+        """One skill: its SKILL.md, and the other files in its folder."""
+        m = c.source.current()
+        s = next((s for s in m.skills if s.name == name), None)
+        if s is None:
+            raise ValueError(f"no skill {name!r}; there are {', '.join(x.name for x in m.skills) or 'none'}")
+        return {"name": s.name, "description": skill_description(s), "text": (s / "SKILL.md").read_text(encoding="utf-8"),
+                "files": sorted(str(f.relative_to(s)) for f in s.rglob("*") if f.is_file() and f.name != "SKILL.md")}
+
+    def get_requirements() -> dict[str, Any]:
+        """Why the module is as it is: its purpose and requirements (requirements/*.yaml), as written.
+        Each requirement has its id, statement, why, because (goals) and basis (the user's words or
+        an approval). get_design says which decisions satisfy which; get_evaluations, which criteria
+        check which."""
+        m = c.source.current()
+        found = sorted((m.root / "requirements").glob("*.yaml")) if m.root != m.directory else []
+        purpose, requirements = None, []
+        for f in found:
+            data = _yaml(f)
+            purpose = purpose or data.get("purpose")
+            requirements += [{**r, "file": str(f.relative_to(m.root))} for r in data.get("requirements") or []]
+        return {"files": _files(m, *found), "purpose": purpose, "requirements": requirements}
+
+    def get_design() -> dict[str, Any]:
+        """How the module is made (execution/design.yaml): each decision, the requirements it
+        satisfies and the reason."""
+        m = c.source.current()
+        f = m.directory / "design.yaml"
+        return {"files": _files(m, f), "design": _yaml(f).get("design") or []}
+
+    def get_evaluations() -> dict[str, Any]:
+        """How the module is tried (evaluations/): cases (premise, input, expect) and criteria
+        (kind, rubric, the requirements or design they check, the cases they apply to)."""
+        m = c.source.current()
+        cases, criteria = m.root / "evaluations" / "cases.yaml", m.root / "evaluations" / "criteria.yaml"
+        if m.root == m.directory:
+            return {"files": [], "cases": [], "criteria": []}
+        return {"files": _files(m, cases, criteria), "cases": _yaml(cases).get("cases") or [],
+                "criteria": _yaml(criteria).get("criteria") or []}
 
     def list_sessions(state: str | None = None, origin: str | None = None, since: str | None = None,
                       until: str | None = None, version: str | None = None, origin_sessions: list[str] | None = None,
@@ -105,4 +182,5 @@ def dev_tools(c: Conversations) -> list[Callable[..., Any]]:
                          "text": text[max(at - 100, 0): at + len(query) + 100]})
         return {"hits": hits}
 
-    return [info, list_sessions, get_session, search_sessions]
+    return [info, get_interface, get_instructions, get_skill, get_requirements, get_design, get_evaluations,
+            list_sessions, get_session, search_sessions]

@@ -1,7 +1,7 @@
 """HTTP: every module of this host in one process, each with its MCP servers.
 
     /<module>/mcp       the tools its tools.py lists
-    /<module>/dev/mcp   info and history
+    /<module>/dev/mcp   what the module is, and its history
 
 With `improve` in agora.yaml also /<module>/improvement/mcp, where the improver reports.
 """
@@ -111,7 +111,10 @@ def build_app(cfg: HostConfig) -> Starlette:
             return [Tool.from_function(_bind(f, ctx), name=f.__name__, description=inspect.getdoc(f) or "")
                     for f in source.current().tools]
 
-        dev = [Tool.from_function(f, description=inspect.getdoc(f)) for f in dev_tools(c)]
+        def schema(f: Callable[..., Any]) -> dict[str, Any]:
+            return Tool.from_function(_bind(f, None), name=f.__name__).parameters  # type: ignore[arg-type]
+
+        dev = [Tool.from_function(f, description=inspect.getdoc(f)) for f in dev_tools(c, schema)]
         serve(f"/{c.name}/mcp", _mcp_server(c.name, source.current().description, public))
         serve(f"/{c.name}/dev/mcp", _mcp_server(f"{c.name}-dev", f"Sessions of the agent {c.name}.", lambda _: dev))
         if cfg.improve and cfg.improve.url != c.url:  # the improver itself is not improved
